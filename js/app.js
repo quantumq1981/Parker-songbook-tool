@@ -748,7 +748,7 @@ const PARKER_HEAD_COUNT = Object.keys(SONGS).length;
 
 /* Single source of truth for the version string. Previously <title> said v7.0
    and the console banner said v7.1 while the app was v7.13. */
-const APP_VERSION = '7.14';
+const APP_VERSION = '7.15';
 
 const IMPORT_REPORT = {
   totalCanonicalTunes: Object.keys(SONGS).length,
@@ -4338,6 +4338,13 @@ function practiceEnd() {
     // Refresh the drills dashboard (renamed from duplicate id) if it's currently open.
     const panel = document.getElementById('practiceDrillsPanel');
     if (panel && panel.open) refreshDashboard();
+    // ...and the Journal, which reads BOTH stores through cpGetAllSessions().
+    // This write only lands in cp_practice_v1, so without this the journal's
+    // export gate would still believe there is nothing to export and keep
+    // Export/Backup disabled until a reload — denying access to a session that
+    // does exist. practiceEnd() also fires on pagehide/beforeunload, where the
+    // refresh is a harmless no-op.
+    if (typeof window.__cpRefreshJournal === 'function') window.__cpRefreshJournal();
   }).catch(() => {});
   _sessTune = null;
 }
@@ -6358,6 +6365,24 @@ async function suggestNext() {
       const streak = calcStreak(sessions);
       set('pjStreak', streak > 0 ? streak + ' day streak 🔥' : '');
 
+      /* Finding 4: Export CSV and Backup were fully enabled above an empty
+         table — a false affordance that produced an empty file. Gate them on
+         having something to export, and hide the column header row so the
+         empty state reads as "nothing here yet" rather than "a table failed
+         to load". Restore stays enabled on purpose: merging a backup into an
+         empty journal is precisely its use case. */
+      const hasSessions = sessions.length > 0;
+      for (const id of ['pjExportBtn', 'pjExportJsonBtn']) {
+        const btn = document.getElementById(id);
+        if (!btn) continue;
+        btn.disabled = !hasSessions;
+        btn.setAttribute('aria-disabled', String(!hasSessions));
+      }
+      const exportHint = document.getElementById('pjExportHint');
+      if (exportHint) exportHint.style.display = hasSessions ? 'none' : '';
+      const thead = document.getElementById('pjTableHead');
+      if (thead) thead.hidden = !hasSessions;
+
       const tbody = document.getElementById('pjTableBody');
       if (tbody) {
         tbody.innerHTML = sessions.length
@@ -6484,6 +6509,15 @@ async function suggestNext() {
   // ── Wire up all controls ───────────────────────────────────────────────
   function init() {
     refreshJournal();
+
+    // Export eligibility must track BOTH stores. refreshJournal() otherwise runs
+    // only at init, after a journal-store write, and after Restore — so a session
+    // written to cp_practice_v1 (practiceEnd, which fires on visibilitychange)
+    // would leave Export/Backup disabled over data that is really there.
+    window.__cpRefreshJournal = refreshJournal;
+    document.addEventListener('cp:navigation', () => {
+      if (document.body.getAttribute('data-active-mode') === 'journal') refreshJournal();
+    });
 
     // CSV export — reconciled across both stores (R4)
     document.getElementById('pjExportBtn')?.addEventListener('click', () => {

@@ -212,7 +212,7 @@ window.VOICING_MODULES = [
      DOMContentLoaded out by ~200 ms. Preloading starts the transfer in the first
      round trip, in parallel with the document itself. The href must match the
      tag's URL exactly, query string included, or the file is fetched twice. -->
-<link rel="preload" href="js/app.js?v=7.14" as="script"/>
+<link rel="preload" href="js/app.js?v=7.15" as="script"/>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
 <link rel="dns-prefetch" href="https://unpkg.com"/>
 <style>
@@ -326,10 +326,12 @@ padding:4px 12px;font-size:11px;white-space:nowrap;}
 details.panel{background:var(--panel);border:1px solid var(--barline);
 border-radius:8px;padding:10px 12px;margin-bottom:10px;}
 details.panel summary{cursor:pointer;font-weight:bold;font-size:13px;
-list-style:none;user-select:none;}
+list-style:none;user-select:none;display:flex;align-items:center;}
 details.panel summary::-webkit-details-marker{display:none;}
-details.panel summary::before{content:'▶  ';}
-details.panel[open] summary::before{content:'▼  ';}
+/* margin, not the two collapsing spaces the content string used to rely on:
+   as a flex item the ::before box no longer renders trailing whitespace. */
+details.panel summary::before{content:'▶';margin-right:6px;}
+details.panel[open] summary::before{content:'▼';margin-right:6px;}
 details.panel.filter-panel summary{color:var(--accent2);}
 details.panel.scale-lib summary{color:var(--accent);}
 .filter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
@@ -1461,7 +1463,6 @@ nav.mode-nav {
   z-index: 90;
   box-shadow: 0 6px 18px rgba(0,0,0,.35);
 }
-.mode-nav-btn { flex: 1 1 120px; }
 .mode-nav-btn {
   flex: 1 1 0;
   background: transparent;
@@ -1489,6 +1490,14 @@ nav.mode-nav {
   box-shadow: 0 2px 12px rgba(178,107,196,.4);
 }
 .mode-nav-btn .mode-icon { font-size: 15px; opacity: .85; }
+/* Below ~560px the four uppercase labels no longer fit on one line, and
+   flex-wrap left JOURNAL alone and centred on a second row — which reads as a
+   layout bug and breaks the claim that the four modes are peers. A 2x2 grid
+   keeps them symmetrical. Same (0,1,1) specificity as the base rule above, so
+   it still outranks the [data-modes~="all"] display:revert. */
+@media (max-width: 560px) {
+  nav.mode-nav { display: grid; grid-template-columns: 1fr 1fr; }
+}
 .mode-hint {
   font-size: 11px;
   color: var(--ink-dim);
@@ -1831,8 +1840,19 @@ body:not([data-active-mode]) .global-transport { display: none; }
 /* Hide legacy transport-related controls superseded by global bar */
 
 /* ── First-run guided tour (R3) ───────────────────────────── */
+/* Heading + Tour share one row. The button used to be absolutely positioned
+   at top/right of .card, which at 390px put it straight on top of the words
+   "Complete Bebop Songbook". */
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px 0 14px;              /* the margin .h-mode used to carry */
+}
+.card-head .h-mode { margin: 0; }
 .tour-btn {
-  position: absolute; top: 12px; right: 12px; z-index: 6;
+  flex: 0 0 auto;
   background: var(--bg-2); color: var(--ink-dim);
   border: 1px solid var(--barline); border-radius: 20px;
   padding: 4px 11px; font-family: var(--font-mono); font-size: 11px;
@@ -1884,6 +1904,24 @@ body:not([data-active-mode]) .global-transport { display: none; }
 .tour-skip:hover { color: var(--ink); }
 .tour-back:hover { color: var(--ink); }
 @media (max-width: 480px) { .tour-card { width: calc(100vw - 20px); padding: 14px; } }
+
+/* ── Touch targets (UX audit finding 10) ──────────────────────────────────
+   Measured in the live page before this rule: <summary> rows 18px, the Sound
+   and Feel selects 19px, the Chord Grid / Notation / Tab segmented control
+   24px, the Tour button 24px. WCAG 2.5.8 sets 24px as the floor and 44px is
+   the platform convention for touch.
+
+   Scoped to `pointer: coarse` as well as narrow viewports: a tablet at 820px
+   is a touch device that the width query alone would miss, and a desktop mouse
+   does not need 44px rows. These are already full-width rows with spare
+   vertical room, so nothing is restructured. */
+@media (pointer: coarse), (max-width: 560px) {
+  details.panel summary { min-height: 44px; }
+  .playback-options-row select,
+  .filter-grid select { min-height: 44px; }
+  .seg-control .at-view-tab { min-height: 44px; }
+  .tour-btn { min-height: 44px; padding: 4px 14px; }
+}
 
 /* ── Per-tune reference recordings (R5) ───────────────────────── */
 .ref-row {
@@ -1948,9 +1986,11 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
   <p class="hero-tagline"><span data-tune-count>67</span> Parker heads, a live guitar fretboard, and an AI resonance engine built for after-hours woodshedding.</p>
 </header>
 <main class="card" id="main-content" role="main" aria-label="Charlie Parker Songbook Trainer">
-  <button type="button" id="tourBtn" class="tour-btn" data-modes="all"
-          aria-haspopup="dialog" title="Take the guided tour">❓ Tour</button>
-  <h2 id="main-heading" class="h-mode">Complete Bebop Songbook</h2>
+  <div class="card-head">
+    <h2 id="main-heading" class="h-mode">Complete Bebop Songbook</h2>
+    <button type="button" id="tourBtn" class="tour-btn" data-modes="all"
+            aria-haspopup="dialog" title="Take the guided tour">❓ Tour</button>
+  </div>
   <div class="stats-bar" id="statsBar" data-modes="all" role="status" aria-live="polite" aria-label="Songbook statistics"></div>
 
   <div class="search-row" data-modes="all" role="search" aria-label="Search tunes by name">
@@ -2039,18 +2079,24 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
       <span class="pj-stat"><strong id="pjTotalSessions">0</strong> sessions</span>
       <span class="pj-stat"><strong id="pjTotalTime">0h 0m</strong> total</span>
       <span class="pj-streak" id="pjStreak"></span>
-      <button class="controls btn-sec" id="pjExportBtn"
+      <!-- Ship disabled: zero sessions is the correct assumption until
+           refreshJournal() has read the stores, and this avoids a flash of
+           enabled buttons that export nothing. Restore is deliberately NOT
+           gated — restoring a backup into an empty journal is exactly when
+           you need it. -->
+      <button class="controls btn-sec" id="pjExportBtn" disabled aria-disabled="true"
               style="margin-left:auto;font-size:11px;padding:3px 10px;">⬇ Export CSV</button>
-      <button class="controls btn-sec" id="pjExportJsonBtn"
+      <button class="controls btn-sec" id="pjExportJsonBtn" disabled aria-disabled="true"
               title="Download a JSON backup of your practice history"
               style="font-size:11px;padding:3px 10px;">⬇ Backup</button>
       <button class="controls btn-sec" id="pjImportJsonBtn"
               title="Restore practice history from a JSON backup (merges, never overwrites)"
               style="font-size:11px;padding:3px 10px;">⬆ Restore</button>
+      <span class="prerequisite-hint" id="pjExportHint">Nothing to export yet</span>
       <input type="file" id="pjImportJsonInput" accept="application/json,.json" hidden>
     </div>
     <table class="pj-table">
-      <thead><tr>
+      <thead id="pjTableHead" hidden><tr>
         <th>Date</th><th>Tune</th><th>Key</th><th>BPM</th><th>Time</th>
       </tr></thead>
       <tbody id="pjTableBody">
@@ -2536,7 +2582,7 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
 <!-- Application logic. Formerly a single inline block at the bottom of this
      document; see js/app.js for why it was extracted and why it is ordered
      ahead of the feature modules above. -->
-<script defer src="js/app.js?v=7.14"></script>
+<script defer src="js/app.js?v=7.15"></script>
 <script defer src="js/resonanceEngine.js?v=1.0"></script>
 <!-- The ten chord-voicings modules are NOT listed here: they are fetched on
      first use (and warmed at idle) by the cluster loader in <head>. -->
