@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const html = require('./appSource').source;
 const start = html.indexOf('  function switchView(view) {');
 const end = html.indexOf('  // Expose the view switcher', start);
 assert(start >= 0 && end > start, 'view controller must exist');

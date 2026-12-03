@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const html = require('./appSource').source;
 function section(start, end) {
   const a = html.indexOf(start), b = html.indexOf(end, a);
   assert(a >= 0 && b > a, `Missing code section: ${start}`);
