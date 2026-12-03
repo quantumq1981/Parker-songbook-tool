@@ -812,6 +812,10 @@ Export CSV and Backup were fully enabled above an empty table that still rendere
 `.prerequisite-hint` reading "Nothing to export yet", and hides `#pjTableHead` so the
 empty state reads as "nothing here yet" rather than "a table failed to load".
 
+A follow-up from Codex review on PR #174: gating the buttons exposed a latent coupling —
+`refreshJournal()` did not run on store-A writes, so the gate could deny access to a real
+session. See the v7.15 note on tracking both stores.
+
 **Restore is deliberately NOT gated.** The audit's heading called these "three export
 actions", but Restore is an *import*: merging a backup into an empty journal is precisely
 its use case, and disabling it at zero sessions would lock a returning user out of their
@@ -946,6 +950,24 @@ Any rule that changes `nav.mode-nav`'s `display`, in a media query or not, must 
 as `nav.mode-nav` (0,1,1) and not `.mode-nav` (0,1,0). At (0,1,0) it ties with
 `body[data-active-mode="x"] [data-modes~="all"] { display: revert }` and loses on source
 order, collapsing the tablist back to `block`. The same note already covers the base rule.
+
+### v7.15 — the Journal's export gate must track BOTH practice stores
+`refreshJournal()` reads `cpGetAllSessions()`, which merges `cp_practice_v1` (store A,
+written by `practiceEnd()`) and `cp_practice_db` (store B, the journal's own). But it used
+to *run* only at init, after a store-B write, and after Restore. Once Export/Backup became
+gated on `sessions.length > 0`, that gap stopped being cosmetic: a session written only to
+store A — `practiceEnd()` fires on `visibilitychange`, `pagehide` and `beforeunload` — left
+the buttons disabled over data that really existed, until a reload. Found by Codex review
+on PR #174.
+
+Two triggers now close it, and both are needed:
+- `practiceEnd()` calls `window.__cpRefreshJournal()` after its write, for the case where
+  the user is already sitting in Journal when the store-A write lands.
+- A `cp:navigation` listener refreshes whenever Journal becomes the active mode, covering
+  every other write path.
+
+**Any new write to either store needs one of these.** Adding a third store, or a new
+`dbAdd` path, without refreshing leaves the same false "Nothing to export yet".
 
 ### v7.15 — Journal Restore is not an export
 `refreshJournal()` disables `#pjExportBtn` and `#pjExportJsonBtn` at zero sessions.

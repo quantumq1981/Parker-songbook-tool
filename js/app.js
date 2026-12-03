@@ -4338,6 +4338,13 @@ function practiceEnd() {
     // Refresh the drills dashboard (renamed from duplicate id) if it's currently open.
     const panel = document.getElementById('practiceDrillsPanel');
     if (panel && panel.open) refreshDashboard();
+    // ...and the Journal, which reads BOTH stores through cpGetAllSessions().
+    // This write only lands in cp_practice_v1, so without this the journal's
+    // export gate would still believe there is nothing to export and keep
+    // Export/Backup disabled until a reload — denying access to a session that
+    // does exist. practiceEnd() also fires on pagehide/beforeunload, where the
+    // refresh is a harmless no-op.
+    if (typeof window.__cpRefreshJournal === 'function') window.__cpRefreshJournal();
   }).catch(() => {});
   _sessTune = null;
 }
@@ -6502,6 +6509,15 @@ async function suggestNext() {
   // ── Wire up all controls ───────────────────────────────────────────────
   function init() {
     refreshJournal();
+
+    // Export eligibility must track BOTH stores. refreshJournal() otherwise runs
+    // only at init, after a journal-store write, and after Restore — so a session
+    // written to cp_practice_v1 (practiceEnd, which fires on visibilitychange)
+    // would leave Export/Backup disabled over data that is really there.
+    window.__cpRefreshJournal = refreshJournal;
+    document.addEventListener('cp:navigation', () => {
+      if (document.body.getAttribute('data-active-mode') === 'journal') refreshJournal();
+    });
 
     // CSV export — reconciled across both stores (R4)
     document.getElementById('pjExportBtn')?.addEventListener('click', () => {
