@@ -217,9 +217,15 @@ a first-run and a returning visitor. Nothing in this section has been implemente
 Ranked by **effect on users**. "Cost" is implementation complexity; **every item ranked
 S or M is a local change — none requires restructuring the app.**
 
-> **Status update (v7.14).** Findings **1, 2 and 3** — the three highest-effect items —
-> were implemented after this review; see CLAUDE.md § 20. Findings 4–12 remain open. The
-> text below is left as written at review time.
+> **Status update (v7.15).** Findings **1, 2, 3** (v7.14, CLAUDE.md § 20) and **4, 7, 8,
+> 10** (v7.15, CLAUDE.md § 21) were implemented after this review. Findings **5, 6, 9, 11
+> and 12** remain open. The text below is left as written at review time.
+>
+> One correction made during implementation: finding 4's heading calls Export CSV, Backup
+> and Restore "three export actions". Restore is an *import* and was deliberately left
+> enabled at zero sessions — restoring a backup into an empty journal is exactly its use
+> case. The finding's own fix text already said "disable Export/Backup", which is what
+> shipped.
 
 ### Severity 1 — users are actively misled or blocked
 
@@ -340,13 +346,13 @@ existing `.h-sub` heading class. Markup and CSS only.
 | 1 | Three contradictory self-descriptions | High | S | ✅  **fixed v7.14** |
 | 2 | Search dead end, no empty state | High | S | ✅  **fixed v7.14** |
 | 3 | First-run tour dims everything, points at nothing | High | M | ✅  **fixed v7.14** |
-| 4 | Journal exports enabled with zero data | High | S | ✅ |
+| 4 | Journal exports enabled with zero data | High | S | ✅  **fixed v7.15** |
 | 5 | `role="tab"` without arrow keys | Med-High | M | ✅ |
 | 6 | Stats bar eats the mobile first screen | Medium | S | ✅ |
-| 7 | Tour button overlaps heading at 390 px | Medium | S | ✅ |
-| 8 | Mode nav wraps 3 + 1 | Medium | S | ✅ |
+| 7 | Tour button overlaps heading at 390 px | Medium | S | ✅  **fixed v7.15** |
+| 8 | Mode nav wraps 3 + 1 | Medium | S | ✅  **fixed v7.15** |
 | 9 | Dead transport bar in Journal | Medium | S | ✅ |
-| 10 | Touch targets 18–24 px | Medium | S | ✅ |
+| 10 | Touch targets 18–24 px | Medium | S | ✅  **fixed v7.15** |
 | 11 | Mode-irrelevant header chrome | Low-Med | M | ✅ |
 | 12 | Playback Options ungrouped | Low-Med | M | ✅ |
 

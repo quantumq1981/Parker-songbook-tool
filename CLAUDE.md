@@ -768,6 +768,66 @@ Verified headlessly (Chromium, 1280x900 and 390x844): across all six steps the c
 never overlaps its target or the transport and stays fully in viewport; backdrop click
 dismisses; 0 console errors. All 19 test files pass. Shell cache `v17` -> `v18`.
 
+### 21. UX Audit Repairs v7.15 (findings 4, 7, 8, 10)
+
+The second repair pass: the four remaining `S`-cost findings. CSS and markup only, plus
+one gate in `refreshJournal()`. Findings 5, 6, 9, 11, 12 remain open.
+
+Ordered so each fix lands on the layout the previous one established: **7** restructures
+the Tour button's context, **8** is the adjacent breakpoint work, **10** then sizes the
+button once in its new context, and **4** is a separate subsystem.
+
+#### 21a. Heading and Tour button share a row (finding 7)
+`.tour-btn` was `position:absolute; top:12px; right:12px`, which at 390px put it on top of
+the words "Complete Bebop Songbook". Both now sit in a `.card-head` flex row with
+`justify-content: space-between`. The `margin: 4px 0 14px` that `.h-mode` carried moved to
+the wrapper so the gap below the heading is unchanged. `.card` keeps `position: relative`
+— harmless, and other things may now rely on it.
+
+#### 21b. Mode nav is 2x2 on small screens (finding 8)
+Below 560px the four uppercase labels no longer fit on one line and `flex-wrap` left
+JOURNAL alone, centred, on a second row. `@media (max-width: 560px) { nav.mode-nav {
+display: grid; grid-template-columns: 1fr 1fr; } }` — written as `nav.mode-nav` (0,1,1),
+**not** `.mode-nav`, so it keeps outranking the `[data-modes~="all"] { display: revert }`
+reveal exactly as the base rule does. Also removed a dead `.mode-nav-btn { flex: 1 1 120px }`
+that the very next rule overrode.
+
+#### 21c. Touch targets (finding 10)
+Measured before: `<summary>` rows 18px, the Sound and Feel selects 19px, the view
+segmented control 24px, the Tour button 24px. All now >= 44px under
+`@media (pointer: coarse), (max-width: 560px)` — `pointer: coarse` as well as width,
+because a tablet at 820px is a touch device the width query alone would miss, and a
+desktop mouse does not need 44px rows.
+
+`details.panel summary` became `display:flex; align-items:center` **unconditionally** so a
+min-height centres its label rather than stranding it at the top. That meant the
+disclosure triangle could no longer space itself with the two trailing spaces in
+`content:'▶  '` — as a flex item that whitespace does not render — so the content is now
+`'▶'`/`'▼'` plus `margin-right: 6px`.
+
+#### 21d. Journal zero state (finding 4)
+Export CSV and Backup were fully enabled above an empty table that still rendered its
+`Date / Tune / Key / BPM / Time` header row — clicking produced an empty file.
+`refreshJournal()` now gates both on `sessions.length > 0`, shows a
+`.prerequisite-hint` reading "Nothing to export yet", and hides `#pjTableHead` so the
+empty state reads as "nothing here yet" rather than "a table failed to load".
+
+**Restore is deliberately NOT gated.** The audit's heading called these "three export
+actions", but Restore is an *import*: merging a backup into an empty journal is precisely
+its use case, and disabling it at zero sessions would lock a returning user out of their
+own data.
+
+The two buttons also ship `disabled` in the markup, since zero sessions is the correct
+assumption until `refreshJournal()` has read the stores — otherwise there is a flash of
+enabled controls that export nothing.
+
+Verified headlessly (Chromium): at 390x844 with touch, heading/Tour no longer intersect,
+the nav is a 2-column grid with 2 buttons per row, and the smallest summary, both selects,
+the segmented tabs and the Tour button all measure 44px; at 600px the nav is still flex.
+The Journal round trip (0 sessions -> write one -> reload) re-enables both buttons, hides
+the hint, restores the header row and downloads a real `cp_practice_log.csv`. All 19 test
+files pass. Shell cache `v18` -> `v19`.
+
 ---
 
 ## Files Modified / Added
@@ -881,6 +941,17 @@ for same-origin files. The chord-voicings cluster uses the latter behind a shim 
 single entry point; a new direct reference to `ChordParser`, `ChordDataService` et al. from
 app.js would break it silently at startup.
 
+### v7.15 — responsive rules for nav.mode-nav must keep the element selector
+Any rule that changes `nav.mode-nav`'s `display`, in a media query or not, must be written
+as `nav.mode-nav` (0,1,1) and not `.mode-nav` (0,1,0). At (0,1,0) it ties with
+`body[data-active-mode="x"] [data-modes~="all"] { display: revert }` and loses on source
+order, collapsing the tablist back to `block`. The same note already covers the base rule.
+
+### v7.15 — Journal Restore is not an export
+`refreshJournal()` disables `#pjExportBtn` and `#pjExportJsonBtn` at zero sessions.
+`#pjImportJsonBtn` (Restore) must stay enabled: it is an import, and restoring a backup
+into an empty journal is exactly when a user needs it.
+
 ### v7.14 — the tune count has two correct values, not one
 `PARKER_HEAD_COUNT` (captured in `js/app.js` right after the `OMNIBOOK_ADDITIONS` merge,
 **before** `Object.assign(SONGS, IMPORTED_SONGS)`) is the count of *bundled* Parker heads
@@ -940,6 +1011,7 @@ makes collapsing the query safe.
 | Scale keys and views | 2026-09-23 | Library tonic selector transposes fretboard, card notes, audio, and mic target; note/interval/scale-step labels; shell cache `v16` |
 | **7.13** | **2026-12-03** | **Load-performance pass** — WebP backdrop (-114.8 KB), 389 KB inline script extracted to `js/app.js` + preloaded, chord-voicings cluster demand-loaded (-10 requests), two-tier service worker. First-visit bytes -36%, requests 20 -> 11, `load` -32%. Fixed an offline-breaking SW cache-key mismatch. Shell cache `v17` |
 | **7.14** | **2026-12-03** | **UX audit repairs 1-3** — one derived source of truth for the tune count (captured before imported tunes merge into `SONGS`, so the hero cannot inflate); search empty state with a pure, tested core, a Clear button and Escape-to-clear, dropdown disabled rather than emptied; guided tour repositioned beside its target instead of over the sticky transport, soft dim on untargeted steps, backdrop click dismisses. Shell cache `v18` |
+| **7.15** | **2026-12-03** | **UX audit repairs 4, 7, 8, 10** — heading and Tour button share a flex row instead of overlapping at 390px; mode nav becomes a 2x2 grid below 560px instead of orphaning Journal; touch targets raised from 18-24px to 44px under `pointer: coarse` or narrow widths; Journal's Export/Backup gated on having sessions (Restore deliberately not), with the column header hidden in the empty state. Shell cache `v19` |
 
 ---
 
@@ -965,4 +1037,4 @@ makes collapsing the query safe.
 
 ---
 
-*Last updated: 2026-12-03 (v7.14 UX audit repairs 1-3 — see `docs/PERF_UX_AUDIT_2026-12-03.md` for findings 4-12, still open)*
+*Last updated: 2026-12-03 (v7.15 UX audit repairs 4, 7, 8, 10 — see `docs/PERF_UX_AUDIT_2026-12-03.md`; findings 5, 6, 9, 11, 12 still open)*

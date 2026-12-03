@@ -748,7 +748,7 @@ const PARKER_HEAD_COUNT = Object.keys(SONGS).length;
 
 /* Single source of truth for the version string. Previously <title> said v7.0
    and the console banner said v7.1 while the app was v7.13. */
-const APP_VERSION = '7.14';
+const APP_VERSION = '7.15';
 
 const IMPORT_REPORT = {
   totalCanonicalTunes: Object.keys(SONGS).length,
@@ -6357,6 +6357,24 @@ async function suggestNext() {
       set('pjTotalTime', h + 'h ' + m + 'm');
       const streak = calcStreak(sessions);
       set('pjStreak', streak > 0 ? streak + ' day streak 🔥' : '');
+
+      /* Finding 4: Export CSV and Backup were fully enabled above an empty
+         table — a false affordance that produced an empty file. Gate them on
+         having something to export, and hide the column header row so the
+         empty state reads as "nothing here yet" rather than "a table failed
+         to load". Restore stays enabled on purpose: merging a backup into an
+         empty journal is precisely its use case. */
+      const hasSessions = sessions.length > 0;
+      for (const id of ['pjExportBtn', 'pjExportJsonBtn']) {
+        const btn = document.getElementById(id);
+        if (!btn) continue;
+        btn.disabled = !hasSessions;
+        btn.setAttribute('aria-disabled', String(!hasSessions));
+      }
+      const exportHint = document.getElementById('pjExportHint');
+      if (exportHint) exportHint.style.display = hasSessions ? 'none' : '';
+      const thead = document.getElementById('pjTableHead');
+      if (thead) thead.hidden = !hasSessions;
 
       const tbody = document.getElementById('pjTableBody');
       if (tbody) {
