@@ -1098,6 +1098,19 @@ handlers own the real teardown (wake lock, timers, `aria-pressed`, status text).
 **Any new control added to the global transport that holds resources needs the same
 release**, or hiding the bar makes it unreachable rather than merely idle.
 
+### v7.16 — the roving tab stop follows FOCUS, not aria-selected
+`setRovingTabStop(tabs, idx)` puts `tabindex="0"` on whichever tab is **focused**
+and `-1` on the rest. Driving it from `aria-selected` alone looks equivalent and is
+not: with manual activation the focused tab and the selected tab are different
+elements while the user is arrowing, so the focused tab kept `tabindex="-1"` and
+Tab from it jumped back to the still-selected tab instead of leaving the tablist
+(Journal selected, Home, Tab landed on Journal again; Learn selected, End,
+Shift+Tab returned to Learn). Caught by Codex review on PR #175.
+
+`setActiveMode` also writes the tab stop, from the selection — that is consistent,
+not a second source of truth, because selecting a tab also focuses it (a click, or
+Enter/Space on an arrow-focused tab).
+
 ### v7.16 — the mode tablist uses MANUAL activation, on purpose
 Arrow keys move focus; Enter/Space selects. Do not "fix" this to automatic
 activation (select on focus), which the ARIA tablist pattern also permits:

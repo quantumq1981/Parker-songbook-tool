@@ -6829,6 +6829,24 @@ async function suggestNext() {
   }
   // MODE_TABLIST_KEYS_END
 
+  /**
+   * Put the single tab stop on `idx` and take it off every other tab.
+   *
+   * The roving tabindex follows FOCUS, not selection. That distinction is the
+   * whole point of the pattern: `tabindex="0"` marks where Tab enters the
+   * composite and, crucially, which element Tab and Shift+Tab leave FROM.
+   * Driving it from aria-selected alone left the arrow-focused tab at
+   * tabindex="-1" while the selected tab kept "0", so Tab from an
+   * arrow-focused tab jumped back into the tablist instead of out of it
+   * (Journal selected + Home + Tab landed on Journal again). Caught in review
+   * on PR #175.
+   */
+  function setRovingTabStop(tabs, idx) {
+    for (let i = 0; i < tabs.length; i++) {
+      tabs[i].setAttribute('tabindex', i === idx ? '0' : '-1');
+    }
+  }
+
   function setActiveMode(mode) {
     if (!MODE_HINTS[mode]) mode = 'learn';
     document.body.setAttribute('data-active-mode', mode);
@@ -6837,7 +6855,10 @@ async function suggestNext() {
       b.setAttribute('aria-selected', on ? 'true' : 'false');
       // Roving tabindex (finding 5): exactly one tab sits in the page tab order,
       // so Tab enters the tablist once and arrows move within it — the movement
-      // the role="tab" markup has always promised assistive tech.
+      // the role="tab" markup has always promised assistive tech. Selecting a
+      // tab also focuses it (click, or Enter/Space on an arrow-focused tab), so
+      // anchoring the tab stop to the selection here agrees with the focus-led
+      // updates in the keydown handler rather than fighting them.
       b.setAttribute('tabindex', on ? '0' : '-1');
     });
     const hint = document.getElementById('modeHint');
@@ -6904,6 +6925,10 @@ async function suggestNext() {
       const next = rovingTabTarget(e.key, cur, tabs.length);
       if (next === null) return;   // not a key we own — leave it alone
       e.preventDefault();
+      // Move the tab stop with the focus BEFORE focusing, so Tab/Shift+Tab from
+      // the newly focused tab leave the tablist instead of jumping back to the
+      // still-selected one. aria-selected is deliberately untouched here.
+      setRovingTabStop(tabs, next);
       // MANUAL activation: the arrow moves focus only; the tab is not selected
       // until Enter/Space, which the native <button> already handles (the global
       // Space/Escape transport handler bails on [role="tab"]). Automatic
