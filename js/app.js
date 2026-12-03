@@ -738,6 +738,18 @@ OMNIBOOK_ADDITIONS.forEach(spec => {
   if (!SONGS[spec.title]) SONGS[spec.title] = buildAdditionalTune(spec);
 });
 
+/* Canonical count of the bundled Parker heads, captured HERE — after the
+   Omnibook additions are merged, but before any user-imported tunes are merged
+   into SONGS at restore time (see Object.assign(SONGS, IMPORTED_SONGS)).
+   The hero and the guided tour describe the songbook this app ships with, so
+   they must not inflate when a user imports their own charts. The stats bar is
+   deliberately different: it counts the playable library, imports included. */
+const PARKER_HEAD_COUNT = Object.keys(SONGS).length;
+
+/* Single source of truth for the version string. Previously <title> said v7.0
+   and the console banner said v7.1 while the app was v7.13. */
+const APP_VERSION = '7.14';
+
 const IMPORT_REPORT = {
   totalCanonicalTunes: Object.keys(SONGS).length,
   addedTunes: OMNIBOOK_ADDITIONS.map(t => t.title),
@@ -3067,6 +3079,15 @@ function populateTuneDropdown(filtered = null) {
 // SCALE_LIBRARY is static after load → count scales once instead of on every render.
 const _SCALE_TOTAL = Object.values(SCALE_LIBRARY).reduce((a, c) => a + c.length, 0);
 
+/* Write the canonical head count into every [data-tune-count] placeholder, so
+   the hero tagline and the notation blurb cannot drift from the data again.
+   The markup ships with the correct literal, so the copy still reads correctly
+   if this never runs (script error, JS disabled) — this only keeps it true. */
+function syncTuneCounts() {
+  const nodes = document.querySelectorAll('[data-tune-count]');
+  for (const el of nodes) el.textContent = String(PARKER_HEAD_COUNT);
+}
+
 function renderStats(entries = null) {
   // Accept the same [name, tune] entry pairs as before; default to all songs.
   const data = entries || Object.entries(SONGS);
@@ -3145,6 +3166,7 @@ keySel.appendChild(o);
 populateFilters();
 populateTuneDropdown();
 renderStats();
+syncTuneCounts();
 buildFretboard();
 buildScaleLibrary();
 document.getElementById('openScaleLibraryBtn').addEventListener('click', () => {
@@ -3537,10 +3559,46 @@ document.getElementById('generateBtn').addEventListener('click', _savePrefs, { p
 // Restore preferences (runs once on load; may re-render the sheet)
 _loadAndApplyPrefs();
 
-// ── Quick tune search ──────────────────────────────────────
+/* ── Quick tune search ──────────────────────────────────────
+   SEARCH_STATE_START
+   Pure core: given a raw query and the match counts, describe what the search
+   UI should show. No DOM, no globals, no side effects — unit-testable headless
+   (tests/searchState.test.js). The renderer below is the only part that touches
+   the page, which is also why a hostile query string can never reach innerHTML.
+   ─────────────────────────────────────────────────────────── */
+const SEARCH_QUERY_DISPLAY_MAX = 40;
+
+function searchResultState(rawQuery, matched, total) {
+  const q = (rawQuery == null ? '' : String(rawQuery)).trim();
+  const t = Number.isFinite(total) && total > 0 ? Math.floor(total) : 0;
+  const m = Number.isFinite(matched) && matched > 0 ? Math.floor(matched) : 0;
+
+  // No query: the dropdown holds the whole songbook and the counter is blank.
+  if (!q) return { mode: 'idle', countText: '', message: '', dropdownDisabled: false };
+
+  // A pasted paragraph must not blow out the row; truncate for display only.
+  const shown = q.length > SEARCH_QUERY_DISPLAY_MAX
+    ? q.slice(0, SEARCH_QUERY_DISPLAY_MAX - 1) + '\u2026'
+    : q;
+
+  if (m === 0) {
+    return {
+      mode: 'empty',
+      countText: '0 / ' + t,
+      message: 'No tunes match \u201c' + shown + '\u201d',
+      dropdownDisabled: true
+    };
+  }
+  return { mode: 'results', countText: m + ' / ' + t, message: '', dropdownDisabled: false };
+}
+// SEARCH_STATE_END
+
 (function initSearch() {
   const searchEl = document.getElementById('tuneSearch');
   const countEl  = document.getElementById('searchCount');
+  const emptyEl  = document.getElementById('searchEmpty');
+  const emptyMsg = document.getElementById('searchEmptyMsg');
+  const clearBtn = document.getElementById('searchClearBtn');
   if (!searchEl) return;
 
   // Debounce: a burst of keystrokes collapses into one filter+dropdown rebuild
@@ -3553,12 +3611,21 @@ _loadAndApplyPrefs();
     _searchTimer = setTimeout(() => runSearch(value), 120);
   });
 
+  /* Apply a state from the pure core to the page. textContent only — the query
+     is user input and must never reach innerHTML. */
+  function applyState(state) {
+    if (countEl) countEl.textContent = state.countText;
+    if (emptyMsg) emptyMsg.textContent = state.message;
+    if (emptyEl) emptyEl.classList.toggle('on', state.mode === 'empty');
+    if (tuneSel) tuneSel.disabled = state.dropdownDisabled;
+  }
+
   function runSearch(rawValue) {
     const q   = rawValue.toLowerCase().trim();
     const all = Object.entries(SONGS);
     if (!q) {
       populateTuneDropdown(null);
-      if (countEl) countEl.textContent = '';
+      applyState(searchResultState('', all.length, all.length));
       return;
     }
     const filtered = all.filter(([name, t]) =>
@@ -3567,23 +3634,47 @@ _loadAndApplyPrefs();
       (t.form   || '').toLowerCase().includes(q) ||
       (t.key    || '').toLowerCase().includes(q)
     );
-    populateTuneDropdown(filtered.length < all.length ? filtered : null);
-    if (countEl) {
-      countEl.textContent = `${filtered.length} / ${all.length}`;
-    }
+    // On zero matches, leave the dropdown holding whatever it last showed and
+    // disable it, rather than emptying it. An empty <select> reads as breakage,
+    // and the tune still in it is the one the lead sheet is actually rendering.
+    if (filtered.length > 0) populateTuneDropdown(filtered.length < all.length ? filtered : null);
+    applyState(searchResultState(rawValue, filtered.length, all.length));
     // Auto-select first match
     if (filtered.length === 1) {
       tuneSel.value = filtered[0][0];
     }
   }
 
-  // Clear search when a tune is selected from dropdown
+  function clearSearchBox(focus) {
+    clearTimeout(_searchTimer);
+    searchEl.value = '';
+    runSearch('');                       // repopulates the dropdown with everything
+    if (focus) { try { searchEl.focus(); } catch (e) {} }
+  }
+
+  /* Reset the search *chrome* without touching the dropdown's contents.
+     The advanced-filter buttons repopulate the dropdown themselves, and their
+     handlers are registered earlier, so they run first — a full clearSearchBox()
+     here would repopulate with the whole songbook and silently wipe the filter
+     the user just applied. */
+  window.__cpResetSearchUi = function () {
+    clearTimeout(_searchTimer);
+    searchEl.value = '';
+    applyState(searchResultState('', 0, 0));
+  };
+
+  if (clearBtn) clearBtn.addEventListener('click', () => clearSearchBox(true));
+  // Escape clears the field. Safe to own here: both global Escape handlers bail
+  // on `e.target.closest('input, …')`, so neither sees this key.
+  searchEl.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && searchEl.value) { e.preventDefault(); e.stopPropagation(); clearSearchBox(true); }
+  });
+
+  // Clear search when a tune is selected from dropdown. Goes through
+  // clearSearchBox so the empty-state row and the disabled dropdown are reset
+  // too — this path used to leave both stranded.
   tuneSel.addEventListener('change', function () {
-    if (searchEl.value) {
-      searchEl.value = '';
-      if (countEl) countEl.textContent = '';
-      populateTuneDropdown(null);
-    }
+    if (searchEl.value) clearSearchBox(false);
   });
 })();
 
@@ -3666,8 +3757,10 @@ window.exportSectionZip = async function exportSectionZipEnhanced(barGroups, bas
 (function syncFilterWithSearch() {
   const clearSearch = () => {
     const si = document.getElementById('tuneSearch');
+    if (!si || !si.value) return;
+    if (typeof window.__cpResetSearchUi === 'function') { window.__cpResetSearchUi(); return; }
     const sc = document.getElementById('searchCount');
-    if (si && si.value) { si.value = ''; if (sc) sc.textContent = ''; }
+    si.value = ''; if (sc) sc.textContent = '';
   };
   ['applyFilter', 'clearFilter'].forEach(id => {
     const btn = document.getElementById(id);
@@ -3675,7 +3768,7 @@ window.exportSectionZip = async function exportSectionZipEnhanced(barGroups, bas
   });
 })();
 
-console.log('🎷 Charlie Parker Songbook Trainer v7.1 — Enhanced Edition loaded');
+console.log(`🎷 Charlie Parker Songbook Trainer v${APP_VERSION} loaded`);
 console.log(`📚 ${Object.keys(SONGS).length} tunes · ${Object.values(SCALE_LIBRARY).reduce((a,c)=>a+c.length,0)} scales`);
 
 // ─── TUNE IMPORTER — Step 2 ──────────────────────────────────────────────────
@@ -7204,14 +7297,14 @@ async function suggestNext() {
   const SEEN_KEY = 'cp_tour_seen_v76';
   const STEPS = [
     { title: 'Welcome to the Bebop Practice Studio',
-      body: '67 Charlie Parker heads with a live fretboard, notation, an AI resonance engine, and practice journaling. Here is the 20-second tour.' },
+      body: `${PARKER_HEAD_COUNT} Charlie Parker heads with a live fretboard, notation, an AI resonance engine, and practice journaling. Here is the 20-second tour.` },
     { title: '1 · Choose your workspace', sel: '.mode-nav',
       body: 'Four modes — Learn, Practice, Improvise, Journal — each reveals only the tools that fit what you are doing. Switch anytime; the app remembers your last mode.' },
     { title: '2 · Find a tune', sel: '.search-row',
-      body: 'Search all 67 tunes by name, or open Advanced Filters to narrow by form, difficulty, or style.' },
+      body: `Search all ${PARKER_HEAD_COUNT} tunes by name, or open Advanced Filters to narrow by form, difficulty, or style.` },
     { title: '3 · Read it your way', sel: '.sheet-view-header', mode: 'learn',
       body: 'This switcher flips the lead sheet between an interactive Chord Grid, standard Notation, and guitar Tab — for whatever tune and key you have selected.' },
-    { title: '4 · One transport for everything', sel: '.global-transport', cardPos: 'top',
+    { title: '4 · One transport for everything', sel: '.global-transport',
       body: 'Play, stop, loop, and set the tempo from the sticky bar at the bottom. It drives whichever mode you are in.' },
     { title: "You're set",
       body: 'Reopen this tour anytime with the ❓ button up top. Tip: your mode, tune, key, and view all live in the page URL — bookmark or share a link to land right back here.' }
@@ -7226,7 +7319,10 @@ async function suggestNext() {
     if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
     el.style.zIndex = '10000';
     el.classList.add('tour-lift');
-    try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+    // Instant, not smooth: placeCard() measures the target's box immediately
+    // after this, and a smooth scroll would still be in flight, so the card
+    // would be positioned against a rect that is about to move.
+    try { el.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (e) {}
   }
   function unlift() {
     if (!lifted) return;
@@ -7236,11 +7332,34 @@ async function suggestNext() {
     lifted = null;
   }
 
+  /* Put the card beside the lifted target, on whichever side has room, and
+     clamp it into the viewport. With no target it is centred. Replaces the
+     fixed at-top/at-bottom choice, which parked the card over the sticky
+     global transport on the step that was describing the transport. */
+  function placeCard(target) {
+    card.style.top = '';
+    card.style.bottom = '';
+    if (!target) { card.className = 'tour-card at-center'; return; }
+
+    card.className = 'tour-card at-anchor';
+    const r = target.getBoundingClientRect();
+    const vh = window.innerHeight || 0;
+    const h = card.offsetHeight;
+    const GAP = 14, EDGE = 12;
+
+    let top;
+    if (vh - r.bottom >= h + GAP + EDGE) top = r.bottom + GAP;        // below
+    else if (r.top >= h + GAP + EDGE)    top = r.top - h - GAP;       // above
+    else top = Math.max(EDGE, (vh - h) / 2);                          // no room either side
+    card.style.top = Math.min(Math.max(top, EDGE), Math.max(EDGE, vh - h - EDGE)) + 'px';
+  }
+
   function render() {
     const step = STEPS[idx];
     if (step.mode && window.__cpApplyMode) { try { window.__cpApplyMode(step.mode); } catch (e) {} }
-    lift(step.sel ? document.querySelector(step.sel) : null);
-    card.className = 'tour-card ' + (step.cardPos === 'top' ? 'at-top' : 'at-bottom');
+    const target = step.sel ? document.querySelector(step.sel) : null;
+    lift(target);
+    if (backdrop) backdrop.classList.toggle('soft', !target);
     const dots = STEPS.map((_, i) => `<span class="tour-dot${i === idx ? ' on' : ''}"></span>`).join('');
     const last = idx === STEPS.length - 1;
     card.innerHTML =
@@ -7253,6 +7372,9 @@ async function suggestNext() {
     card.querySelector('.tour-next').addEventListener('click', () => { if (last) end(); else { idx++; render(); } });
     const back = card.querySelector('.tour-back'); if (back) back.addEventListener('click', () => { idx--; render(); });
     const skip = card.querySelector('.tour-skip'); if (skip) skip.addEventListener('click', end);
+    // Place only after the content is in the DOM — placement needs the card's
+    // real height, which depends on how long this step's copy is.
+    placeCard(target);
     card.querySelector('.tour-next').focus();
   }
 
@@ -7266,9 +7388,14 @@ async function suggestNext() {
     card.setAttribute('role', 'dialog');
     card.setAttribute('aria-modal', 'true');
     card.setAttribute('aria-label', 'Guided tour');
+    // Clicking the dim dismisses. Previously the backdrop swallowed every
+    // pointer event with no way out but the Skip/Done button — an impatient
+    // user tapping "past" the tour got nothing at all.
+    backdrop.addEventListener('click', end);
     document.body.appendChild(backdrop);
     document.body.appendChild(card);
     document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', onResize);
     render();
   }
   function end() {
@@ -7276,9 +7403,22 @@ async function suggestNext() {
     if (backdrop) { backdrop.remove(); backdrop = null; }
     if (card) { card.remove(); card = null; }
     document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('resize', onResize);
+    clearTimeout(_resizeTimer);
     try { localStorage.setItem(SEEN_KEY, '1'); } catch (e) {}
     try { if (lastFocus && lastFocus.focus) lastFocus.focus(); } catch (e) {}
   }
+  // Rotating a phone changes which side of the target has room for the card.
+  let _resizeTimer = null;
+  function onResize() {
+    clearTimeout(_resizeTimer);
+    _resizeTimer = setTimeout(() => {
+      if (!card) return;
+      const step = STEPS[idx];
+      placeCard(step && step.sel ? document.querySelector(step.sel) : null);
+    }, 120);
+  }
+
   function onKey(e) {
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); end(); }
     else if (e.key === 'ArrowRight' && idx < STEPS.length - 1) { idx++; render(); }

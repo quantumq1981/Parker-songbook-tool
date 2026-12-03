@@ -690,6 +690,84 @@ gets the modal with no diagrams.
 first); split the 67-tune progression data out of app.js so startup parses only dropdown
 titles; `immutable` cache headers for `/js/` and `/images/` (host config, a deployment call).
 
+### 20. UX Audit Repairs v7.14 (findings 1-3 of `docs/PERF_UX_AUDIT_2026-12-03.md`)
+
+The three highest-effect findings from the v7.13 UX review, implemented in the order
+their code dependencies imply: the count fix first (the tour copy consumes it), then the
+self-contained search work, then the tour overlay. Findings 4-12 remain open.
+
+#### 20a. One source of truth for the tune count (finding 1)
+
+The app stated four different facts about itself on one screen: hero "66 Parker heads",
+stats bar "67 Tunes", tour card "67 Charlie Parker heads", `<title>` "v7.0" while the
+console banner said "v7.1" and the app was v7.13.
+
+- `PARKER_HEAD_COUNT` is captured in `js/app.js` **immediately after the
+  `OMNIBOOK_ADDITIONS` merge and before `Object.assign(SONGS, IMPORTED_SONGS)`**. This
+  placement is load-bearing: `SONGS` grows at runtime when a user restores imported
+  tunes, so a naive `Object.keys(SONGS).length` in the hero would claim "70 Parker
+  heads" after three imports. The hero and tour describe the *shipped* songbook; the
+  stats bar deliberately stays different and counts the *playable* library, imports
+  included.
+- `syncTuneCounts()` writes it into every `[data-tune-count]` placeholder. The markup
+  ships the correct literal (`67`), so the copy still reads correctly with no JS — the
+  sync only keeps it true.
+- `APP_VERSION` is the single version string; `<title>` carries none.
+
+#### 20b. Search empty state (finding 2)
+
+A non-matching query used to set the counter to "0 / 67", empty the tune `<select>` to
+zero options, and say nothing — a dead end that looked like breakage.
+
+- **Pure core** `searchResultState(rawQuery, matched, total)` in `js/app.js` (markers
+  `SEARCH_QUERY_DISPLAY_MAX` … `// SEARCH_STATE_END`) returns
+  `{mode:'idle'|'results'|'empty', countText, message, dropdownDisabled}`. No DOM, no
+  globals. A pasted paragraph is truncated to `SEARCH_QUERY_DISPLAY_MAX` (40) for
+  display; negative/NaN/fractional counts degrade rather than render nonsense. Covered
+  by `tests/searchState.test.js`.
+- The renderer writes through `textContent` only, so a hostile query can never reach
+  `innerHTML` — the core deliberately returns the raw string and leaves escaping to the
+  renderer.
+- On zero matches the dropdown is **disabled, not emptied**: an empty `<select>` reads
+  as breakage, and the tune still in it is the one the lead sheet is actually rendering.
+- Three clear paths now converge: the Clear button, `Escape` in the field, and selecting
+  a tune from the dropdown all go through `clearSearchBox()`. **The advanced-filter
+  buttons do not** — they use `window.__cpResetSearchUi()`, which resets the search
+  chrome without repopulating the dropdown. Their own handlers are registered earlier
+  and run first, so a full `clearSearchBox()` there would repopulate with the whole
+  songbook and silently wipe the filter the user just applied.
+- `Escape` is safe to own on the input: both global Escape handlers already bail on
+  `e.target.closest('input, …')`.
+- `.search-empty` is a wrapping third child of `.search-row` (hence `flex-wrap` on the
+  row), so it inherits the row's `data-modes` visibility and needs **no rule of its own
+  in the progressive-disclosure cascade**.
+
+#### 20c. First-run tour (finding 3)
+
+The tour dimmed the whole app, highlighted nothing on its intro step, and parked its
+card at `bottom:18px` — directly over the sticky global transport, including on the step
+describing that transport. The backdrop swallowed every pointer event with no way out
+but the Skip button.
+
+- `placeCard(target)` measures the target's box and puts the card on whichever side has
+  room, clamped into the viewport; with no target it centres. Replaces the fixed
+  `at-top`/`at-bottom` choice, and `cardPos` is gone from `STEPS`.
+- `lift()` now scrolls with `behavior:'auto'`, not `'smooth'` — `placeCard()` measures
+  immediately afterwards, and a smooth scroll still in flight yields a rect that is
+  about to move.
+- Placement runs **after** the step's content is in the DOM, because it needs the card's
+  real height, which depends on the copy length.
+- Untargeted steps (welcome, sign-off) get `.tour-backdrop.soft` (34% vs 72%): the dim
+  exists to make a lifted control read, and with no lift it only hides the product.
+- Clicking the backdrop ends the tour. A debounced `resize` listener re-places the card,
+  since rotating a phone changes which side has room.
+- The `.tour-backdrop` class itself is unchanged, so the v7.3 transport key guard
+  (`if (document.querySelector('.tour-backdrop')) return;`) still works.
+
+Verified headlessly (Chromium, 1280x900 and 390x844): across all six steps the card
+never overlaps its target or the transport and stays fully in viewport; backdrop click
+dismisses; 0 console errors. All 19 test files pass. Shell cache `v17` -> `v18`.
+
 ---
 
 ## Files Modified / Added
@@ -731,6 +809,7 @@ titles; `immutable` cache headers for `/js/` and `/images/` (host config, a depl
 | `images/bg-parker.webp` | **New (v7.13)** — 114.7 KB WebP backdrop, half the JPEG; the JPEG stays as the `image-set()` fallback |
 | `tests/appSource.js` | **New (v7.13)** — shared source loader (`markup` / `app` / `source`) for the four tests that slice functions out of the app by source marker |
 | `docs/PERF_UX_AUDIT_2026-12-03.md` | **New (v7.13)** — load-performance audit with before/after measurements, plus the ranked UX review |
+| `tests/searchState.test.js` | **New (v7.14)** — unit tests for the pure `searchResultState()` core behind the tune-search empty state |
 | `CLAUDE.md` | This file |
 
 ---
@@ -802,6 +881,22 @@ for same-origin files. The chord-voicings cluster uses the latter behind a shim 
 single entry point; a new direct reference to `ChordParser`, `ChordDataService` et al. from
 app.js would break it silently at startup.
 
+### v7.14 — the tune count has two correct values, not one
+`PARKER_HEAD_COUNT` (captured in `js/app.js` right after the `OMNIBOOK_ADDITIONS` merge,
+**before** `Object.assign(SONGS, IMPORTED_SONGS)`) is the count of *bundled* Parker heads
+and is what the hero and the guided tour must use. `Object.keys(SONGS).length` read later
+is the *playable library* including the user's imported tunes, and is what the stats bar
+must use. They are deliberately different numbers; do not "unify" them. Any new copy that
+states a head count belongs in a `[data-tune-count]` span, which `syncTuneCounts()` fills.
+
+### v7.14 — two different ways to clear the tune search
+`clearSearchBox()` resets the field **and repopulates the dropdown**; it backs the Clear
+button, Escape in the field, and selecting a tune. `window.__cpResetSearchUi()` resets only
+the search chrome. The advanced-filter buttons must use the latter: their own click
+handlers are registered earlier in `js/app.js` and therefore run first, so repopulating
+here would overwrite the filtered dropdown they just built and silently discard the user's
+filter.
+
 ### v7.13 — service worker cache keys
 `cacheFirst()` reads with `{ ignoreSearch: true }` and writes through `stripQuery()`. The shell
 lists paths **without** `?v=`; the page requests them **with** it. Do not "fix" this by adding
@@ -844,6 +939,7 @@ makes collapsing the query safe.
 | Score ordering | 2026-09-23 | Stale notation/head downloads guarded; library scale controls mic in-scale feedback; shell cache `v15` |
 | Scale keys and views | 2026-09-23 | Library tonic selector transposes fretboard, card notes, audio, and mic target; note/interval/scale-step labels; shell cache `v16` |
 | **7.13** | **2026-12-03** | **Load-performance pass** — WebP backdrop (-114.8 KB), 389 KB inline script extracted to `js/app.js` + preloaded, chord-voicings cluster demand-loaded (-10 requests), two-tier service worker. First-visit bytes -36%, requests 20 -> 11, `load` -32%. Fixed an offline-breaking SW cache-key mismatch. Shell cache `v17` |
+| **7.14** | **2026-12-03** | **UX audit repairs 1-3** — one derived source of truth for the tune count (captured before imported tunes merge into `SONGS`, so the hero cannot inflate); search empty state with a pure, tested core, a Clear button and Escape-to-clear, dropdown disabled rather than emptied; guided tour repositioned beside its target instead of over the sticky transport, soft dim on untargeted steps, backdrop click dismisses. Shell cache `v18` |
 
 ---
 
@@ -869,4 +965,4 @@ makes collapsing the query safe.
 
 ---
 
-*Last updated: 2026-12-03 (v7.13 load-performance pass + UX audit — see `docs/PERF_UX_AUDIT_2026-12-03.md`)*
+*Last updated: 2026-12-03 (v7.14 UX audit repairs 1-3 — see `docs/PERF_UX_AUDIT_2026-12-03.md` for findings 4-12, still open)*

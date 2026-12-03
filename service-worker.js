@@ -1,7 +1,7 @@
 'use strict';
 
 // Bump this string whenever the app shell changes to force cache refresh.
-const CACHE = 'cp-songbook-v17';
+const CACHE = 'cp-songbook-v18';
 
 // ── Two-tier shell ─────────────────────────────────────────────────────────
 // Pre-caching the whole shell at install used to fire ~360 KB of parallel

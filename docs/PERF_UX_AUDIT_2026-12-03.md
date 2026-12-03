@@ -217,6 +217,10 @@ a first-run and a returning visitor. Nothing in this section has been implemente
 Ranked by **effect on users**. "Cost" is implementation complexity; **every item ranked
 S or M is a local change — none requires restructuring the app.**
 
+> **Status update (v7.14).** Findings **1, 2 and 3** — the three highest-effect items —
+> were implemented after this review; see CLAUDE.md § 20. Findings 4–12 remain open. The
+> text below is left as written at review time.
+
 ### Severity 1 — users are actively misled or blocked
 
 **1 · The app states three different facts about itself on one screen.** `S`
@@ -331,11 +335,11 @@ existing `.h-sub` heading class. Markup and CSS only.
 
 ### Ranking summary
 
-| # | Issue | Effect | Cost | Local fix? |
+| # | Issue | Effect | Cost | Local fix? / status |
 |---|---|---|---|---|
-| 1 | Three contradictory self-descriptions | High | S | ✅ |
-| 2 | Search dead end, no empty state | High | S | ✅ |
-| 3 | First-run tour dims everything, points at nothing | High | M | ✅ |
+| 1 | Three contradictory self-descriptions | High | S | ✅  **fixed v7.14** |
+| 2 | Search dead end, no empty state | High | S | ✅  **fixed v7.14** |
+| 3 | First-run tour dims everything, points at nothing | High | M | ✅  **fixed v7.14** |
 | 4 | Journal exports enabled with zero data | High | S | ✅ |
 | 5 | `role="tab"` without arrow keys | Med-High | M | ✅ |
 | 6 | Stats bar eats the mobile first screen | Medium | S | ✅ |

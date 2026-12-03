@@ -17,7 +17,7 @@
 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net https://unpkg.com; worker-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Charlie Parker Songbook Trainer v7.0</title>
+<title>Charlie Parker Songbook Trainer</title>
 <meta name="theme-color" content="var(--legacy-purple-dark)"/>
 <meta name="description" content="Interactive bebop practice tool — 46 Charlie Parker tunes, AI resonance engine, guitar fretboard, AlphaTab notation"/>
 <link rel="manifest" href="manifest.json"/>
@@ -212,7 +212,7 @@ window.VOICING_MODULES = [
      DOMContentLoaded out by ~200 ms. Preloading starts the transfer in the first
      round trip, in parallel with the document itself. The href must match the
      tag's URL exactly, query string included, or the file is fetched twice. -->
-<link rel="preload" href="js/app.js?v=7.13" as="script"/>
+<link rel="preload" href="js/app.js?v=7.14" as="script"/>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
 <link rel="dns-prefetch" href="https://unpkg.com"/>
 <style>
@@ -679,9 +679,50 @@ body{padding:8px;}
 /* Quick search bar */
 .search-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   margin-bottom: 10px;
+}
+/* Empty state for a search that matches nothing. A wrapping third child of
+   .search-row, so it inherits the row's data-modes visibility and needs no
+   rule of its own in the progressive-disclosure cascade. Hidden until the
+   search logic adds .on. */
+.search-empty {
+  flex: 1 0 100%;
+  display: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: #1c1a10;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent);
+}
+.search-empty.on { display: flex; }
+.search-empty-msg::before { content: 'ⓘ '; }
+.search-clear-btn {
+  margin-left: auto;
+  background: var(--bg-2);
+  color: var(--ink);
+  border: 1px solid var(--barline);
+  border-radius: 7px;
+  padding: 6px 12px;
+  min-height: 32px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.search-clear-btn:hover { background: var(--panel-2); }
+.search-clear-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media (max-width: 480px) {
+  .search-clear-btn { margin-left: 0; width: 100%; min-height: 44px; }
 }
 .search-input {
   flex: 1;
@@ -1803,7 +1844,13 @@ body:not([data-active-mode]) .global-transport { display: none; }
 .tour-backdrop {
   position: fixed; inset: 0; z-index: 9998;
   background: rgba(6,4,10,.72);
+  cursor: pointer;                      /* clicking it dismisses the tour */
+  transition: background .18s ease;
 }
+/* Steps that highlight nothing (the welcome and sign-off cards) have no reason
+   to black out the app — the dim exists to make a lifted control read, and with
+   no lift it just hides the product behind a floating box. */
+.tour-backdrop.soft { background: rgba(6,4,10,.34); }
 /* Target lift: a bright ring so the highlighted control reads through the dim. */
 .tour-lift { box-shadow: 0 0 0 3px var(--accent), 0 0 0 9px rgba(0,0,0,.45);
   border-radius: 8px; transition: box-shadow .2s ease; }
@@ -1813,6 +1860,10 @@ body:not([data-active-mode]) .global-transport { display: none; }
   background: var(--panel); border: 1px solid var(--legacy-purple);
   border-radius: 12px; padding: 16px 18px; box-shadow: 0 12px 40px rgba(0,0,0,.6);
 }
+/* Anchored steps get an inline `top` computed from the target's box, so the
+   card sits beside what it describes instead of permanently over the sticky
+   transport. Untargeted steps are centred. */
+.tour-card.at-center { top: 50%; transform: translate(-50%, -50%); }
 .tour-card.at-bottom { bottom: 18px; }
 .tour-card.at-top    { top: 18px; }
 .tour-card h3 { margin: 0 0 8px; font-family: var(--font-mono); font-size: 15px; color: var(--accent); }
@@ -1894,7 +1945,7 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
 <header class="hero" role="banner">
   <span class="hero-kicker">Bebop Practice Studio</span>
   <h1 class="hero-title"><span class="hero-sax" aria-hidden="true">🎷</span>Charlie Parker <em>Songbook</em></h1>
-  <p class="hero-tagline">66 Parker heads, a live guitar fretboard, and an AI resonance engine built for after-hours woodshedding.</p>
+  <p class="hero-tagline"><span data-tune-count>67</span> Parker heads, a live guitar fretboard, and an AI resonance engine built for after-hours woodshedding.</p>
 </header>
 <main class="card" id="main-content" role="main" aria-label="Charlie Parker Songbook Trainer">
   <button type="button" id="tourBtn" class="tour-btn" data-modes="all"
@@ -1908,6 +1959,10 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
            aria-label="Quick search tunes by name"
            autocomplete="off" spellcheck="false"/>
     <span class="search-count" id="searchCount" aria-live="polite" aria-atomic="true"></span>
+    <div class="search-empty" id="searchEmpty" role="status" aria-live="polite">
+      <span class="search-empty-msg" id="searchEmptyMsg"></span>
+      <button type="button" class="search-clear-btn" id="searchClearBtn">Clear search</button>
+    </div>
   </div>
 
   <!-- ── Workflow mode navigation (Progressive Disclosure) ─────────── -->
@@ -2245,7 +2300,7 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
     </div>
     <div class="at-main-empty" id="atMainEmpty" style="display:none;">
       <p>No notation file available for this tune.</p>
-      <small>Notation available for all 66 tunes — GP files, MusicXML, and AlphaTex chord charts. Select a tune from the dropdown above and switch to the Notation or Tab view.</small>
+      <small>Notation available for all <span data-tune-count>67</span> tunes — GP files, MusicXML, and AlphaTex chord charts. Select a tune from the dropdown above and switch to the Notation or Tab view.</small>
     </div>
     <div class="at-main-ctrl">
       <button class="controls btn-ok"   id="atMainPlayBtn">▶ Play</button>
@@ -2481,7 +2536,7 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
 <!-- Application logic. Formerly a single inline block at the bottom of this
      document; see js/app.js for why it was extracted and why it is ordered
      ahead of the feature modules above. -->
-<script defer src="js/app.js?v=7.13"></script>
+<script defer src="js/app.js?v=7.14"></script>
 <script defer src="js/resonanceEngine.js?v=1.0"></script>
 <!-- The ten chord-voicings modules are NOT listed here: they are fetched on
      first use (and warmed at idle) by the cluster loader in <head>. -->
