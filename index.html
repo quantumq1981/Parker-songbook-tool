@@ -212,7 +212,7 @@ window.VOICING_MODULES = [
      DOMContentLoaded out by ~200 ms. Preloading starts the transfer in the first
      round trip, in parallel with the document itself. The href must match the
      tag's URL exactly, query string included, or the file is fetched twice. -->
-<link rel="preload" href="js/app.js?v=7.15" as="script"/>
+<link rel="preload" href="js/app.js?v=7.16" as="script"/>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
 <link rel="dns-prefetch" href="https://unpkg.com"/>
 <style>
@@ -318,9 +318,27 @@ h2{color:var(--accent2);font-size:15px;margin:8px 0 6px 0;}
 
 /* Stats */
 .stats-bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;}
+/* The line above is (0,1,0) and so LOSES to the progressive-disclosure reveal
+   `body[data-active-mode="x"] [data-modes~="x"]{display:revert}` at (0,2,1),
+   which reverted this to `block` and stacked all six .stat-pill <div>s as
+   full-width rows (152px of a 844px phone, pushing search to 492px). Restated
+   at (0,3,1), naming the exact modes the element is tagged for — a generic
+   `body[data-active-mode]` prefix would also reveal it in Journal, which
+   finding 11 just removed it from. See the nav.mode-nav note. */
+body[data-active-mode="learn"]     .stats-bar[data-modes],
+body[data-active-mode="practice"]  .stats-bar[data-modes],
+body[data-active-mode="improvise"] .stats-bar[data-modes] { display: flex; }
 .stat-pill{background:var(--bg-2);border:1px solid var(--barline);border-radius:16px;
 padding:4px 12px;font-size:11px;white-space:nowrap;}
 .stat-pill strong{color:var(--accent);}
+/* Difficulty colour cue for the spelled-out stats pills. A small dot rather than
+   reusing the .diff-* badges: those are solid-background chips sized for the tune
+   dropdown and read as heavy next to prose. */
+.stat-dot{display:inline-block;width:7px;height:7px;border-radius:50%;
+  margin-right:5px;vertical-align:middle;}
+.stat-dot-b{background:var(--green);}
+.stat-dot-i{background:var(--accent);}
+.stat-dot-a{background:var(--red);}
 
 /* Collapsible panels */
 details.panel{background:var(--panel);border:1px solid var(--barline);
@@ -686,6 +704,12 @@ body{padding:8px;}
   align-items: center;
   margin-bottom: 10px;
 }
+/* Same (0,1,0)-vs-(0,2,1) loss as .stats-bar: this row computed as `block`,
+   which meant v7.14's .search-empty{flex:1 0 100%} was never a flex item and
+   only looked right by accident. Mode-scoped at (0,3,1). */
+body[data-active-mode="learn"]     .search-row[data-modes],
+body[data-active-mode="practice"]  .search-row[data-modes],
+body[data-active-mode="improvise"] .search-row[data-modes] { display: flex; }
 /* Empty state for a search that matches nothing. A wrapping third child of
    .search-row, so it inherits the row's data-modes visibility and needs no
    rule of its own in the progressive-disclosure cascade. Hidden until the
@@ -1392,12 +1416,58 @@ body.stand-mode .global-transport .gt-btn { min-height: 54px; font-size: 16px; }
 .ramp-controls input[type="number"] { width: 54px; }
 .ramp-controls label { white-space: nowrap; }
 
-/* ── Playback options row (enhanced) ──────────────────────────────────── */
-.playback-options-row {
+/* ── Playback Options sub-groups (UX audit finding 12) ────────────────────
+   The panel was eleven controls in one flat tab-order run, mixing tempo,
+   structure and ear-training concerns, which buried the app's distinctive
+   features (tempo ramp, silent bars, modulation) in the noise.
+
+   .h-sub completes the three-tier heading scale .h-mode > .h-panel > .h-sub.
+   CLAUDE.md § 7c has documented all three since v7.3, but only the first two
+   were ever written — the class the audit told us to reuse did not exist. */
+.h-sub { font-size: 11px; color: var(--ink-dim); margin: 0 0 5px;
+  letter-spacing: .12em; font-weight: 700; text-transform: uppercase; }
+
+.pb-group { margin-bottom: 9px; }
+.pb-group:last-of-type { margin-bottom: 0; }
+/* Renamed from .playback-options-row, which described where it sat rather than
+   what it was. Each group's row now carries `.controls .pb-row`, so all three
+   share one layout instead of the old row/options-row split. */
+.pb-row {
   display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-  font-size: 12px; margin-top: 6px;
+  font-size: 12px; margin-bottom: 0;
 }
-.playback-options-row select { max-width: 160px; }
+/* Packing. Splitting one long row into three labelled ones costs vertical
+   space, and .controls is tuned for wide full-width rows: `flex:1` plus
+   `min-width:160px` on selects makes every child grow to fill, which fits only
+   two items per line on a phone and pushed this panel from 423px to 676px of an
+   844px viewport. Inside .pb-row the children size to their content instead and
+   pack three-plus per line. All three rules are (0,2,0) — the same specificity
+   as the .controls rules they override — and win on source order, so this block
+   must stay after them in the file.
+   The 44px min-height from finding 10 is deliberately NOT touched. */
+.pb-row select { flex: 0 1 auto; min-width: 0; max-width: 160px; }
+.pb-row button { flex: 0 1 auto; }
+.pb-row input[type=number] { flex: none; width: 64px; }
+/* Labels inline, not one per line. TWO separate rules do this to .controls
+   label at narrow widths — `width:100%` under 768px and, the one that actually
+   governs a flex row, `flex-basis:100%` under 480px — so resetting width alone
+   changed nothing. `flex: 0 0 auto` resets the basis as well. Declared
+   unconditionally: a label inside a packed group row should never claim a line
+   of its own, at any width. All of these are (0,2,0), the same as the rules
+   they override, and media queries add no specificity, so they win purely on
+   source order — this block must stay after line ~968. */
+.pb-row label { width: auto; flex: 0 0 auto; margin-bottom: 0; }
+/* A label and the control it names travel together. Without this they are
+   independent flex items and the row can wrap between them — which is how
+   "Bars:" ended up sitting beside Modulate, labelling nothing, whenever the
+   loop target is not "Bar Range" and its two inputs are hidden. Making the
+   pair one item turns adjacency into a structural guarantee rather than a
+   side effect of how wide the viewport happens to be, and gives the loop-bars
+   label a single element to be shown and hidden with its inputs. */
+.pb-field { display: inline-flex; align-items: center; gap: 6px;
+  flex: 0 1 auto; min-width: 0; }
+.pb-field label { width: auto; flex: 0 0 auto; margin-bottom: 0; }
+.pb-field select { min-width: 0; }
 
 /* ── Call & Response status ───────────────────────────────────────────── */
 .cr-status {
@@ -1836,6 +1906,21 @@ button[disabled], select[disabled], input[disabled] {
 
 /* Global transport not visible until DOM ready */
 body:not([data-active-mode]) .global-transport { display: none; }
+/* Journal has no playback target, so the transport is hidden there outright
+   rather than left as ~137px of sticky bar holding disabled buttons and an em
+   dash (finding 9).
+
+   Retagging the markup alone did NOT achieve that: `.global-transport{display:
+   flex}` is declared at (0,1,0) *after* `[data-modes]{display:none}` at the same
+   specificity, so the base hide has never applied to this element and the bar
+   rendered in every mode regardless of its tag. Both directions are therefore
+   stated explicitly at (0,3,1), which leaves the element's visibility determined
+   by these two rules alone and not by where the base cascade happens to sit in
+   the file. See the .stats-bar note for the same trap in its other form. */
+body[data-active-mode="learn"]     .global-transport[data-modes],
+body[data-active-mode="practice"]  .global-transport[data-modes],
+body[data-active-mode="improvise"] .global-transport[data-modes] { display: flex; }
+body[data-active-mode="journal"]   .global-transport[data-modes] { display: none; }
 
 /* Hide legacy transport-related controls superseded by global bar */
 
@@ -1917,7 +2002,7 @@ body:not([data-active-mode]) .global-transport { display: none; }
    vertical room, so nothing is restructured. */
 @media (pointer: coarse), (max-width: 560px) {
   details.panel summary { min-height: 44px; }
-  .playback-options-row select,
+  .pb-row select,
   .filter-grid select { min-height: 44px; }
   .seg-control .at-view-tab { min-height: 44px; }
   .tour-btn { min-height: 44px; padding: 4px 14px; }
@@ -1991,9 +2076,9 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
     <button type="button" id="tourBtn" class="tour-btn" data-modes="all"
             aria-haspopup="dialog" title="Take the guided tour">❓ Tour</button>
   </div>
-  <div class="stats-bar" id="statsBar" data-modes="all" role="status" aria-live="polite" aria-label="Songbook statistics"></div>
+  <div class="stats-bar" id="statsBar" data-modes="learn practice improvise" role="status" aria-live="polite" aria-label="Songbook statistics"></div>
 
-  <div class="search-row" data-modes="all" role="search" aria-label="Search tunes by name">
+  <div class="search-row" data-modes="learn practice improvise" role="search" aria-label="Search tunes by name">
     <input type="search" id="tuneSearch" class="search-input"
            placeholder="Search tunes by name…"
            aria-label="Quick search tunes by name"
@@ -2036,7 +2121,7 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
     📖 Open Scale Library
   </button>
 
-  <details class="panel filter-panel" data-modes="all">
+  <details class="panel filter-panel" data-modes="learn practice improvise">
     <summary>🔧 Advanced Filters</summary>
     <div class="filter-grid">
       <div><label>Form</label>
@@ -2053,7 +2138,7 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
     </div>
   </details>
 
-  <details class="panel import-panel" id="importPanel" data-modes="all">
+  <details class="panel import-panel" id="importPanel" data-modes="learn practice improvise">
     <summary>📂 Import Tune: MusicXML, GuitarPro, MIDI</summary>
     <div id="importDropZone" class="import-drop-zone" role="button" tabindex="0"
          aria-label="Drop a tune file here or click to browse">
@@ -2204,56 +2289,98 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
        Transport controls (Play/Stop/Loop toggle) live in the global sticky bar. -->
   <div class="playback-bar" data-modes="learn practice">
     <h3 class="h-panel">🎵 Playback Options</h3>
-    <div class="controls" style="margin-bottom:0;">
-      <label>BPM:</label>
-      <input type="number" id="bpmInput" value="120" min="40" max="320" step="5"/>
-      <button id="toggleScales" class="btn-sec">Show Scales</button>
-      <select id="loopTargetSel" style="max-width:190px;" aria-label="Loop target">
-        <option value="full">Loop: Full Form</option>
-        <option value="sectionA">Loop: Section A</option>
-        <option value="sectionB">Loop: Section B/Bridge</option>
-        <option value="bars">Loop: Bar Range</option>
-      </select>
-      <input type="number" id="loopStart" min="1" value="1" title="Loop start bar" aria-label="Loop start bar"/>
-      <input type="number" id="loopEnd" min="1" value="8" title="Loop end bar" aria-label="Loop end bar"/>
-      <input type="number" id="countInInput" min="0" max="8" value="2" title="Count-in beats" aria-label="Count-in beats"/>
-      <button id="tempoTrainerBtn" class="toggle-pill" aria-pressed="false" data-toggle-label="Tempo Trainer">
-        <span class="toggle-label">Tempo Trainer</span>
-      </button>
-      <button id="metroBtn" class="toggle-pill" aria-pressed="false" data-toggle-label="Metronome">
-        <span class="toggle-label">Metronome</span>
-      </button>
+    <!-- Three concerns, three labelled groups (finding 12). Every id, class,
+         aria-label, title and inline style below is carried over verbatim from
+         the two flat rows this replaces, so no handler wiring changes.
+         `data-modes` is deliberately NOT repeated on these rows: the parent
+         .playback-bar already carries it, and the old options row claimed
+         "improvise" while sitting inside a parent hidden in that mode — a tag
+         that could never have taken effect. Keeping the attribute off the rows
+         also keeps them clear of the [data-modes]{display:none} base rule. -->
+    <div class="pb-group">
+      <h4 class="h-sub" id="pbTempoHead">Tempo</h4>
+      <div class="controls pb-row" role="group" aria-labelledby="pbTempoHead">
+        <span class="pb-field">
+          <label for="bpmInput">BPM:</label>
+          <input type="number" id="bpmInput" value="120" min="40" max="320" step="5"/>
+        </span>
+        <!-- Visible label added because an unlabelled number box reading "2"
+             told a sighted user nothing. The accessible name stays the richer
+             "Count-in beats", which js/app.js re-applies at runtime from its
+             aria-label table, so there is no point removing it from here. The
+             visible text is a substring of that name, which is what WCAG 2.5.3
+             (Label in Name) requires. Same arrangement as #loopStart/#loopEnd. -->
+        <span class="pb-field">
+          <label for="countInInput">Count-in:</label>
+          <input type="number" id="countInInput" min="0" max="8" value="2" title="Count-in beats"/>
+        </span>
+        <span class="pb-field">
+          <label for="bebopFeel" title="Rhythm-section feel used by the 🥁 Bebop Groove audio mode">Feel:</label>
+          <select id="bebopFeel" aria-label="Bebop groove feel">
+            <option value="medium">Medium Swing</option>
+            <option value="uptempo">Up-tempo</option>
+            <option value="ballad">Ballad</option>
+          </select>
+        </span>
+        <button id="tempoTrainerBtn" class="toggle-pill" aria-pressed="false" data-toggle-label="Tempo Trainer">
+          <span class="toggle-label">Tempo Trainer</span>
+        </button>
+        <button id="metroBtn" class="toggle-pill" aria-pressed="false" data-toggle-label="Metronome">
+          <span class="toggle-label">Metronome</span>
+        </button>
+        <button id="tempoRampBtn" class="toggle-pill" aria-pressed="false" data-toggle-label="Tempo Ramp">
+          <span class="toggle-label">Tempo Ramp</span>
+        </button>
+      </div>
     </div>
-    <div class="playback-options-row" data-modes="learn practice improvise">
-      <label>Sound:</label>
-      <select id="silentBarMode" aria-label="Silent bar mode">
-        <option value="off">All bars</option>
-        <option value="alternate">Every other 2</option>
-        <option value="lastHalf">Second half</option>
-        <option value="random">Random</option>
-        <option value="progressive">Progressive</option>
-      </select>
-      <label for="bebopFeel" title="Rhythm-section feel used by the 🥁 Bebop Groove audio mode">Feel:</label>
-      <select id="bebopFeel" aria-label="Bebop groove feel">
-        <option value="medium">Medium Swing</option>
-        <option value="uptempo">Up-tempo</option>
-        <option value="ballad">Ballad</option>
-      </select>
-      <button id="tempoRampBtn" class="toggle-pill" aria-pressed="false" data-toggle-label="Tempo Ramp">
-        <span class="toggle-label">Tempo Ramp</span>
-      </button>
-      <button id="lookAheadBtn" class="toggle-pill" aria-pressed="false" data-toggle-label="Look Ahead">
-        <span class="toggle-label">Look Ahead</span>
-      </button>
-      <button id="modulateBtn" class="toggle-pill" aria-pressed="false" data-toggle-label="Modulate">
-        <span class="toggle-label">Modulate</span>
-      </button>
-      <select id="modulateCycle" aria-label="Modulation cycle" style="max-width:120px;display:none;">
-        <option value="fourths">Cycle of 4ths</option>
-        <option value="minor3rd">Minor 3rds</option>
-        <option value="halfStep">Half Steps</option>
-        <option value="random">Random</option>
-      </select>
+
+    <div class="pb-group">
+      <h4 class="h-sub" id="pbFormHead">Form &amp; Loop</h4>
+      <div class="controls pb-row" role="group" aria-labelledby="pbFormHead">
+        <select id="loopTargetSel" style="max-width:190px;" aria-label="Loop target">
+          <option value="full">Loop: Full Form</option>
+          <option value="sectionA">Loop: Section A</option>
+          <option value="sectionB">Loop: Section B/Bridge</option>
+          <option value="bars">Loop: Bar Range</option>
+        </select>
+        <!-- A bare <label> with no `for`: it is a sighted-only hint for the pair
+             of boxes, so it must not override either input's own accessible
+             name ("Loop start bar" / "Loop end bar"), which are the precise ones. -->
+        <span class="pb-field" id="loopBarsField">
+          <label>Bars:</label>
+          <input type="number" id="loopStart" min="1" value="1" title="Loop start bar" aria-label="Loop start bar"/>
+          <input type="number" id="loopEnd" min="1" value="8" title="Loop end bar" aria-label="Loop end bar"/>
+        </span>
+        <button id="modulateBtn" class="toggle-pill" aria-pressed="false" data-toggle-label="Modulate">
+          <span class="toggle-label">Modulate</span>
+        </button>
+        <select id="modulateCycle" aria-label="Modulation cycle" style="max-width:120px;display:none;">
+          <option value="fourths">Cycle of 4ths</option>
+          <option value="minor3rd">Minor 3rds</option>
+          <option value="halfStep">Half Steps</option>
+          <option value="random">Random</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="pb-group">
+      <h4 class="h-sub" id="pbEarHead">Ear Training</h4>
+      <div class="controls pb-row" role="group" aria-labelledby="pbEarHead">
+        <button id="toggleScales" class="btn-sec">Show Scales</button>
+        <span class="pb-field">
+          <label for="silentBarMode">Sound:</label>
+          <select id="silentBarMode" aria-label="Silent bar mode">
+            <option value="off">All bars</option>
+            <option value="alternate">Every other 2</option>
+            <option value="lastHalf">Second half</option>
+            <option value="random">Random</option>
+            <option value="progressive">Progressive</option>
+          </select>
+        </span>
+        <button id="lookAheadBtn" class="toggle-pill" aria-pressed="false" data-toggle-label="Look Ahead">
+          <span class="toggle-label">Look Ahead</span>
+        </button>
+      </div>
     </div>
     <div class="ramp-controls" id="rampControls">
       <label>Start:</label><input type="number" id="rampStart" value="80" min="40" max="320" step="5" aria-label="Ramp start BPM"/>
@@ -2540,7 +2667,7 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
        Single Play/Stop/Loop unified across Learn (chord grid),
        Practice (AlphaTab), Improvise (Resonance lick). Speed & BPM
        are synchronized to a shared state (see transportRouter JS). -->
-  <div class="global-transport" role="toolbar" data-modes="all"
+  <div class="global-transport" role="toolbar" data-modes="learn practice improvise"
        aria-label="Global playback transport" id="globalTransport">
     <span class="gt-label">Transport</span>
     <span class="gt-target" id="gtTarget" aria-live="polite">Learn · Chord Grid</span>
@@ -2582,7 +2709,7 @@ body[data-active-mode="practice"] .ref-player-row[data-modes]:not(.ra-empty) { d
 <!-- Application logic. Formerly a single inline block at the bottom of this
      document; see js/app.js for why it was extracted and why it is ordered
      ahead of the feature modules above. -->
-<script defer src="js/app.js?v=7.15"></script>
+<script defer src="js/app.js?v=7.16"></script>
 <script defer src="js/resonanceEngine.js?v=1.0"></script>
 <!-- The ten chord-voicings modules are NOT listed here: they are fetched on
      first use (and warmed at idle) by the cluster loader in <head>. -->

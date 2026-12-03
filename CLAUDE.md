@@ -832,6 +832,117 @@ The Journal round trip (0 sessions -> write one -> reload) re-enables both butto
 the hint, restores the header row and downloads a real `cp_practice_log.csv`. All 19 test
 files pass. Shell cache `v18` -> `v19`.
 
+### 22. UX Audit Repairs v7.16 (findings 5, 6, 9, 11, 12 — the audit closed)
+
+The last five findings. Ordered outside-in — which modes show what, then how you
+move between modes, then how one mode's content is arranged — so each step's
+verification survived the next. All twelve findings of
+`docs/PERF_UX_AUDIT_2026-12-03.md` are now implemented.
+
+**The single root cause behind three of them.** `.stats-bar`, `.search-row` and
+`.playback-options-row` each declared their own `display: flex` and each computed
+as `block`, because every one of them also carried `data-modes`. The stats bar's
+six `.stat-pill` **`<div>`**s therefore stacked as full-width rows — 152px of an
+844px phone. The transport escaped only by accident: its children are inline-level,
+so a block container still laid them out in a row.
+
+Two distinct collisions, both at equal specificity and both decided by source
+order, which is why the existing `nav.mode-nav` note did not cover them:
+
+| Element | Loses to | Why |
+|---|---|---|
+| `.stats-bar` (line 320) | `[data-modes~="all"]{display:revert}` (1540) | both (0,1,0), reveal is later |
+| `.playback-options-row` (1420) | `[data-modes]{display:none}` (1535) | both (0,1,0), hide is later |
+| `.global-transport` (1551) | *nothing* — it **beats** the hide at 1535 | both (0,1,0), its rule is later |
+
+That third row is the important one: `.global-transport` **outranked the base hide**,
+so retagging its markup could never have hidden it in Journal. Both directions are
+now stated explicitly at (0,3,1).
+
+#### 22a. Header chrome scoped to the modes that use it (finding 11)
+`#statsBar`, `.search-row`, `details.filter-panel` and `#importPanel` moved from
+`data-modes="all"` to `"learn practice improvise"`. Journal reclaims **321px**.
+The `.controls` row holding `#tuneSel` / `#keySel` is deliberately **not** retagged:
+the journal is per-tune and `practiceStart()` fires on tune change, so the user must
+still see and change the active tune there. The audit's list of four was well chosen.
+
+#### 22b. Stats bar reads as chips (finding 6)
+With the cascade fixed: **152px → 88px** on a phone, **~230px → 25px** (one row) on
+desktop; distance to the search field 492px → 428px. `B 12 / I 33 / A 22` is now
+`12 Beginner · 33 Intermediate · 22 Advanced`, the colour cue moved to a small
+`.stat-dot` so the chunky `.diff-*` badges the dropdown uses are untouched, and the
+pills became `<span>`s — inline-level degrades to a wrapped row rather than six
+stacked blocks if the flex rule is ever lost again.
+
+The audit also proposed collapsing the bar behind a disclosure under 480px. **Not
+done, deliberately:** at 88px (10% of the viewport) that is machinery for a problem
+the specificity fix removed.
+
+**This also repaired v7.14's search empty state**, which had never been a flex item:
+`.search-empty{flex:1 0 100%}` was inert inside a `block` parent and only looked
+right by accident. It now genuinely occupies its own row.
+
+#### 22c. Journal's dead transport removed (finding 9)
+137px of sticky bar (not ~70px — it wraps on a phone) holding three disabled
+buttons, an em dash, and C&R + Stand still live. Hidden outright in Journal.
+
+**Hiding it would have created a worse bug than it fixed.** `#gtStandModeBtn` is the
+*only* toggle for Stand mode and `setActiveMode` never released it, so a user who
+entered Stand mode and switched to Journal would have been stranded in a
+stripped-down view with no way out. `setActiveMode` now releases Stand mode and any
+running Call & Response when entering Journal, by clicking their own buttons so the
+existing handlers own the teardown (wake lock, timers, `aria-pressed`, status text).
+
+#### 22d. The tablist keeps its promise (finding 5)
+Four `role="tab"` buttons, no `tabindex`, arrow keys dead. Implemented as **roving
+tabindex + Left/Right/Home/End**, not downgraded to `aria-pressed`: the deep-link
+router and the R2 two-tier nav work both rely on these being tabs.
+
+Two deliberate choices:
+- **Manual activation.** Arrows move focus only; Enter/Space selects. Automatic
+  activation is the other half of the ARIA pattern and is wrong here —
+  `setActiveMode` stops all playback and re-renders, so arrowing *past* a tab to
+  reach another would kill the user's audio in passing. Verified: the mode stays
+  `learn` while focus traverses all four tabs.
+- **ArrowUp/ArrowDown are not claimed.** The default orientation is horizontal, and
+  below 560px this nav is a 2x2 grid on a phone, where swallowing them would break
+  page scrolling for exactly the keyboard users the fix is for.
+
+The traversal rules are the pure `rovingTabTarget(key, current, count)` (markers
+`MODE_TABLIST_KEYS_START` / `_END`), covered by `tests/modeTablist.test.js`:
+wrapping, Home/End, unowned keys returning `null`, and degenerate `count`/`current`
+degrading rather than producing `NaN`.
+
+#### 22e. Playback Options grouped (finding 12)
+14 inputs across two containers with no headings, now three `.pb-group`s —
+**Tempo** / **Form & Loop** / **Ear Training** — each a `role="group"` labelled by
+its `.h-sub` heading. Every id, class, `aria-label`, `title` and inline style is
+carried over verbatim; no handler wiring changed.
+
+- **`.h-sub` did not exist.** CLAUDE.md § 7c has claimed a three-tier
+  `.h-mode` / `.h-panel` / `.h-sub` scale since v7.3 and the audit said to reuse it,
+  but only the first two were ever written. Now defined.
+- **`.playback-options-row` → `.pb-row`**, named for what it is rather than where it
+  sat; all three group rows carry `.controls .pb-row`.
+- **`.pb-field`** wraps each label with the control it names. Without it they are
+  independent flex items and the row can wrap between them — which is how "Bars:"
+  came to sit beside Modulate labelling nothing whenever the loop target is not
+  "Bar Range" and its inputs are hidden. The loop-bars field is now shown and
+  hidden as one element.
+- **Cost, stated plainly:** the panel grows **423px → 562px** on a 390px phone.
+  Splitting one long row into three labelled ones costs vertical space. Packing
+  rules claw back 114px of that (`.controls` forces `flex:1` and `min-width:160px`,
+  fitting only two items per line; inside `.pb-row` children size to content). On
+  desktop it is **319px with every group on one line**. The panel sits below the
+  fold in a mode whose above-the-fold chrome just got 64px shorter, so Learn is
+  roughly net-neutral on a phone while Journal is **458px lighter**.
+
+Verified headlessly (Chromium, 390x844 with touch and 1280x900): 29 assertions on
+the phone, 18 on desktop, 0 console errors, including regression checks on findings
+1, 2, 7, 8 and 10. All 20 test files pass. Shell cache `v19` -> `v20`.
+
+---
+
 ---
 
 ## Files Modified / Added
@@ -874,6 +985,7 @@ files pass. Shell cache `v18` -> `v19`.
 | `tests/appSource.js` | **New (v7.13)** — shared source loader (`markup` / `app` / `source`) for the four tests that slice functions out of the app by source marker |
 | `docs/PERF_UX_AUDIT_2026-12-03.md` | **New (v7.13)** — load-performance audit with before/after measurements, plus the ranked UX review |
 | `tests/searchState.test.js` | **New (v7.14)** — unit tests for the pure `searchResultState()` core behind the tune-search empty state |
+| `tests/modeTablist.test.js` | **New (v7.16)** — unit tests for the pure `rovingTabTarget()` traversal core behind the mode tablist's arrow-key navigation |
 | `CLAUDE.md` | This file |
 
 ---
@@ -944,6 +1056,69 @@ for same-origin files. The chord-voicings cluster uses the latter behind a shim 
 `<script defer>` tag.** The cluster stays valid only while `app.js` reaches it through that
 single entry point; a new direct reference to `ChordParser`, `ChordDataService` et al. from
 app.js would break it silently at startup.
+
+### v7.16 — ANY element with `data-modes` needs its display rule mode-scoped
+This generalises the `nav.mode-nav` note below, which only ever covered one element.
+The rule: **if an element carries `data-modes` and needs a `display` other than its
+browser default, that display must be restated at (0,3,1) naming the exact modes the
+markup is tagged for.** Three elements were silently broken by not doing this —
+`.stats-bar` and `.search-row` rendered as `block`, and `.playback-options-row` too.
+
+Two different collisions produce it, both at equal (0,1,0) specificity and both
+decided by source order:
+- an element tagged `"all"` loses to `[data-modes~="all"]{display:revert}` (line
+  ~1540), which is an **unconditional** reveal, not a mode-scoped one;
+- an element declared *before* `[data-modes]{display:none}` (line ~1535) loses to
+  that hide.
+
+And the inverse, which bit finding 9: `.global-transport` is declared *after* line
+1535, so it **beats** the base hide and renders in every mode no matter what its
+tag says. Retagging its markup alone did nothing. Both directions are now pinned
+explicitly, so its visibility no longer depends on where the base cascade sits in
+the file.
+
+A generic `body[data-active-mode]` prefix is **not** a fix — it reveals the element
+in every mode, including the ones finding 11 just removed it from. Name the modes.
+
+### v7.16 — a label and its control must be one flex item
+`.pb-field` wraps each label with the control it names inside `.pb-row`. As separate
+flex items the row can wrap between them, which is how "Bars:" ended up beside
+Modulate labelling nothing whenever `#loopTargetSel` is not `bars` and its inputs
+are hidden. Anything added to Playback Options that has a visible label belongs in a
+`.pb-field`, and anything conditionally hidden should be hidden **by its field**,
+not by its individual inputs.
+
+### v7.16 — entering Journal must release Stand mode and Call & Response
+Journal hides the whole transport, and `#gtStandModeBtn` is the **only** toggle for
+Stand mode. Before v7.16 `setActiveMode` never released it, so entering Journal
+while Stand mode was on would strand the user in a stripped-down view with no way
+out. `setActiveMode` now clicks both buttons off when `mode === 'journal'` — clicks,
+not direct state writes, because `exitStandMode` lives in another IIFE and the
+handlers own the real teardown (wake lock, timers, `aria-pressed`, status text).
+**Any new control added to the global transport that holds resources needs the same
+release**, or hiding the bar makes it unreachable rather than merely idle.
+
+### v7.16 — the roving tab stop follows FOCUS, not aria-selected
+`setRovingTabStop(tabs, idx)` puts `tabindex="0"` on whichever tab is **focused**
+and `-1` on the rest. Driving it from `aria-selected` alone looks equivalent and is
+not: with manual activation the focused tab and the selected tab are different
+elements while the user is arrowing, so the focused tab kept `tabindex="-1"` and
+Tab from it jumped back to the still-selected tab instead of leaving the tablist
+(Journal selected, Home, Tab landed on Journal again; Learn selected, End,
+Shift+Tab returned to Learn). Caught by Codex review on PR #175.
+
+`setActiveMode` also writes the tab stop, from the selection — that is consistent,
+not a second source of truth, because selecting a tab also focuses it (a click, or
+Enter/Space on an arrow-focused tab).
+
+### v7.16 — the mode tablist uses MANUAL activation, on purpose
+Arrow keys move focus; Enter/Space selects. Do not "fix" this to automatic
+activation (select on focus), which the ARIA tablist pattern also permits:
+`setActiveMode` stops all playback and re-renders, so arrowing past a tab on the way
+to another would kill the user's audio in passing. ArrowUp/ArrowDown are
+deliberately left unclaimed so page scrolling still works where the nav is a 2x2
+grid. The traversal rules are pure and tested — change `rovingTabTarget`, not the
+listener.
 
 ### v7.15 — responsive rules for nav.mode-nav must keep the element selector
 Any rule that changes `nav.mode-nav`'s `display`, in a media query or not, must be written
@@ -1033,6 +1208,7 @@ makes collapsing the query safe.
 | Scale keys and views | 2026-09-23 | Library tonic selector transposes fretboard, card notes, audio, and mic target; note/interval/scale-step labels; shell cache `v16` |
 | **7.13** | **2026-12-03** | **Load-performance pass** — WebP backdrop (-114.8 KB), 389 KB inline script extracted to `js/app.js` + preloaded, chord-voicings cluster demand-loaded (-10 requests), two-tier service worker. First-visit bytes -36%, requests 20 -> 11, `load` -32%. Fixed an offline-breaking SW cache-key mismatch. Shell cache `v17` |
 | **7.14** | **2026-12-03** | **UX audit repairs 1-3** — one derived source of truth for the tune count (captured before imported tunes merge into `SONGS`, so the hero cannot inflate); search empty state with a pure, tested core, a Clear button and Escape-to-clear, dropdown disabled rather than emptied; guided tour repositioned beside its target instead of over the sticky transport, soft dim on untargeted steps, backdrop click dismisses. Shell cache `v18` |
+| **7.16** | **2026-12-03** | **UX audit repairs 5, 6, 9, 11, 12 — the audit is closed.** One root cause behind three of them: any element carrying `data-modes` loses its own `display` rule to the progressive-disclosure cascade, so the stats bar, the search row and the playback options row all computed as `block`. Stats bar 152px -> 88px on a phone and 25px on desktop, difficulty levels spelled out; header chrome and the dead 137px transport removed from Journal (-458px) after first closing the Stand-mode trap that hiding the bar would have created; the mode tablist gets roving tabindex and arrow keys with manual activation; Playback Options becomes three labelled `role="group"` sections. Shell cache `v20` |
 | **7.15** | **2026-12-03** | **UX audit repairs 4, 7, 8, 10** — heading and Tour button share a flex row instead of overlapping at 390px; mode nav becomes a 2x2 grid below 560px instead of orphaning Journal; touch targets raised from 18-24px to 44px under `pointer: coarse` or narrow widths; Journal's Export/Backup gated on having sessions (Restore deliberately not), with the column header hidden in the empty state. Shell cache `v19` |
 
 ---
@@ -1059,4 +1235,4 @@ makes collapsing the query safe.
 
 ---
 
-*Last updated: 2026-12-03 (v7.15 UX audit repairs 4, 7, 8, 10 — see `docs/PERF_UX_AUDIT_2026-12-03.md`; findings 5, 6, 9, 11, 12 still open)*
+*Last updated: 2026-12-03 (v7.16 UX audit repairs 5, 6, 9, 11, 12 — see `docs/PERF_UX_AUDIT_2026-12-03.md`. **All 12 findings of that audit are now implemented.**)*

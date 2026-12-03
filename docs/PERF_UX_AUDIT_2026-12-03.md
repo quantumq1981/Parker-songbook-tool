@@ -217,15 +217,33 @@ a first-run and a returning visitor. Nothing in this section has been implemente
 Ranked by **effect on users**. "Cost" is implementation complexity; **every item ranked
 S or M is a local change — none requires restructuring the app.**
 
-> **Status update (v7.15).** Findings **1, 2, 3** (v7.14, CLAUDE.md § 20) and **4, 7, 8,
-> 10** (v7.15, CLAUDE.md § 21) were implemented after this review. Findings **5, 6, 9, 11
-> and 12** remain open. The text below is left as written at review time.
+> **Status update (v7.16). All twelve findings are now implemented** — **1, 2, 3** in
+> v7.14 (CLAUDE.md § 20), **4, 7, 8, 10** in v7.15 (§ 21), and **5, 6, 9, 11, 12** in
+> v7.16 (§ 22). The text below is left as written at review time.
 >
-> One correction made during implementation: finding 4's heading calls Export CSV, Backup
-> and Restore "three export actions". Restore is an *import* and was deliberately left
-> enabled at zero sessions — restoring a backup into an empty journal is exactly its use
-> case. The finding's own fix text already said "disable Export/Backup", which is what
-> shipped.
+> **Three corrections the implementation found, recorded so the review is not trusted
+> over the code:**
+>
+> 1. *Finding 4* calls Export CSV, Backup and Restore "three export actions". Restore is
+>    an *import* and was deliberately left enabled at zero sessions — restoring a backup
+>    into an empty journal is exactly its use case. The finding's own fix text already
+>    said "disable Export/Backup", which is what shipped.
+> 2. *Finding 6* diagnosed the stacked stats bar as a missing layout rule. The rule was
+>    already there: `.stats-bar` declares `display:flex` and computed as `block`, because
+>    carrying `data-modes` put it behind the progressive-disclosure cascade at equal
+>    specificity. The same bug silently affected `.search-row` and
+>    `.playback-options-row`, neither of which the review flagged. The measured figure was
+>    also 152px, not ~480px — 480px is roughly the distance to the search field, which the
+>    fix cut to 428px.
+> 3. *Finding 9* measured the dead transport at "~70px"; on a 390px phone it wraps to
+>    **137px**. More importantly, the recommended fix — "hide the transport in Journal" —
+>    would have created a worse bug: `#gtStandModeBtn` is the only toggle for Stand mode,
+>    so hiding the bar strands anyone who entered Stand mode first. That had to be fixed
+>    before the finding could be.
+>
+> *Finding 12* told us to reuse "the existing `.h-sub` heading class". It did not exist —
+> CLAUDE.md documented the three-tier scale in v7.3 but only two tiers were written. It is
+> defined now.
 
 ### Severity 1 — users are actively misled or blocked
 
@@ -347,14 +365,14 @@ existing `.h-sub` heading class. Markup and CSS only.
 | 2 | Search dead end, no empty state | High | S | ✅  **fixed v7.14** |
 | 3 | First-run tour dims everything, points at nothing | High | M | ✅  **fixed v7.14** |
 | 4 | Journal exports enabled with zero data | High | S | ✅  **fixed v7.15** |
-| 5 | `role="tab"` without arrow keys | Med-High | M | ✅ |
-| 6 | Stats bar eats the mobile first screen | Medium | S | ✅ |
+| 5 | `role="tab"` without arrow keys | Med-High | M | ✅  **fixed v7.16** |
+| 6 | Stats bar eats the mobile first screen | Medium | S | ✅  **fixed v7.16** |
 | 7 | Tour button overlaps heading at 390 px | Medium | S | ✅  **fixed v7.15** |
 | 8 | Mode nav wraps 3 + 1 | Medium | S | ✅  **fixed v7.15** |
-| 9 | Dead transport bar in Journal | Medium | S | ✅ |
+| 9 | Dead transport bar in Journal | Medium | S | ✅  **fixed v7.16** |
 | 10 | Touch targets 18–24 px | Medium | S | ✅  **fixed v7.15** |
-| 11 | Mode-irrelevant header chrome | Low-Med | M | ✅ |
-| 12 | Playback Options ungrouped | Low-Med | M | ✅ |
+| 11 | Mode-irrelevant header chrome | Low-Med | M | ✅  **fixed v7.16** |
+| 12 | Playback Options ungrouped | Low-Med | M | ✅  **fixed v7.16** |
 
 **Nothing here requires an overhaul.** Items 1, 2, 4, 6, 7, 8, 9 and 10 are CSS and copy
 changes plus a handful of `disabled` attributes — a single focused pass. Items 3, 5, 11

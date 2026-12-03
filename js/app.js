@@ -748,7 +748,7 @@ const PARKER_HEAD_COUNT = Object.keys(SONGS).length;
 
 /* Single source of truth for the version string. Previously <title> said v7.0
    and the console banner said v7.1 while the app was v7.13. */
-const APP_VERSION = '7.15';
+const APP_VERSION = '7.16';
 
 const IMPORT_REPORT = {
   totalCanonicalTunes: Object.keys(SONGS).length,
@@ -3100,13 +3100,20 @@ function renderStats(entries = null) {
     if (t.form === 'Blues')     blues++;
     else if (t.form === 'AABA') aaba++;
   }
+  // <span>, not <div>: inline-level pills degrade to a wrapped inline row if the
+  // flex rule is ever lost to the cascade again, instead of six full-width blocks
+  // (which is exactly what happened before v7.16). Difficulty levels are spelled
+  // out — "B 12" told a first-time reader nothing — and kept as three separate
+  // nowrap pills so they wrap as a group at phone width rather than overflowing
+  // one long pill. The colour association moves to a .stat-dot, leaving the
+  // chunky .diff-* badges used by the dropdown annotations untouched.
   document.getElementById('statsBar').innerHTML = `
-    <div class="stat-pill">🎷 <strong>${data.length}</strong> Tunes</div>
-    <div class="stat-pill"><strong>${blues}</strong> Blues · <strong>${aaba}</strong> AABA</div>
-    <div class="stat-pill"><span class="diff-b">B</span> <strong>${beg}</strong></div>
-    <div class="stat-pill"><span class="diff-i">I</span> <strong>${int}</strong></div>
-    <div class="stat-pill"><span class="diff-a">A</span> <strong>${adv}</strong></div>
-    <div class="stat-pill">📖 <strong>${_SCALE_TOTAL}</strong> Scales</div>`;
+    <span class="stat-pill">🎷 <strong>${data.length}</strong> Tunes</span>
+    <span class="stat-pill"><strong>${blues}</strong> Blues · <strong>${aaba}</strong> AABA</span>
+    <span class="stat-pill"><i class="stat-dot stat-dot-b"></i><strong>${beg}</strong> Beginner</span>
+    <span class="stat-pill"><i class="stat-dot stat-dot-i"></i><strong>${int}</strong> Intermediate</span>
+    <span class="stat-pill"><i class="stat-dot stat-dot-a"></i><strong>${adv}</strong> Advanced</span>
+    <span class="stat-pill">📖 <strong>${_SCALE_TOTAL}</strong> Scales</span>`;
 }
 function printLeadSheet() {
   const name = canonicalTuneTitle(document.getElementById('tuneSel').value);
@@ -3430,8 +3437,11 @@ document.getElementById('sectionPreviewBtn').addEventListener('click', function(
 
 document.getElementById('loopTargetSel').addEventListener('change', () => {
   const barsMode = document.getElementById('loopTargetSel').value === 'bars';
-  document.getElementById('loopStart').style.display = barsMode ? 'inline-block' : 'none';
-  document.getElementById('loopEnd').style.display = barsMode ? 'inline-block' : 'none';
+  // Toggle the whole .pb-field, not the two inputs: it carries the "Bars:"
+  // label, which used to stay behind and sit against the next control labelling
+  // nothing. One element in, one element out.
+  const field = document.getElementById('loopBarsField');
+  if (field) field.style.display = barsMode ? 'inline-flex' : 'none';
 });
 
 // Filters
@@ -6784,12 +6794,72 @@ async function suggestNext() {
       ? 'Learn · Notation / Tab' : TRANSPORT_TARGETS[mode] || '—';
   }
 
+  // ── Mode tablist keyboard navigation (UX audit finding 5) ────────────────
+  // MODE_TABLIST_KEYS_START
+  /**
+   * Resolve a keypress to the tab index focus should move to.
+   *
+   * Pure — no DOM, no globals — so the traversal rules are unit-testable
+   * headlessly and the listener below stays a thin adapter over them.
+   *
+   * Horizontal-tablist contract only: Left / Right / Home / End. ArrowUp and
+   * ArrowDown are deliberately NOT claimed. The default `aria-orientation` is
+   * horizontal, and below 560px this nav is a 2x2 grid on a phone, where
+   * swallowing Up/Down would break page scrolling for exactly the keyboard
+   * users this fix exists for.
+   *
+   * @param   {string}      key      KeyboardEvent.key
+   * @param   {number}      current  index of the currently focused tab
+   * @param   {number}      count    number of tabs in the list
+   * @returns {number|null}          target index, or null if the key is not ours
+   */
+  function rovingTabTarget(key, current, count) {
+    if (!Number.isInteger(count) || count < 1) return null;
+    // A non-integer or out-of-range `current` degrades to the first tab rather
+    // than producing NaN and sending focus nowhere.
+    const cur = Number.isInteger(current) && current >= 0 && current < count
+      ? current : 0;
+    switch (key) {
+      case 'ArrowRight': return (cur + 1) % count;
+      case 'ArrowLeft':  return (cur - 1 + count) % count;
+      case 'Home':       return 0;
+      case 'End':        return count - 1;
+      default:           return null;
+    }
+  }
+  // MODE_TABLIST_KEYS_END
+
+  /**
+   * Put the single tab stop on `idx` and take it off every other tab.
+   *
+   * The roving tabindex follows FOCUS, not selection. That distinction is the
+   * whole point of the pattern: `tabindex="0"` marks where Tab enters the
+   * composite and, crucially, which element Tab and Shift+Tab leave FROM.
+   * Driving it from aria-selected alone left the arrow-focused tab at
+   * tabindex="-1" while the selected tab kept "0", so Tab from an
+   * arrow-focused tab jumped back into the tablist instead of out of it
+   * (Journal selected + Home + Tab landed on Journal again). Caught in review
+   * on PR #175.
+   */
+  function setRovingTabStop(tabs, idx) {
+    for (let i = 0; i < tabs.length; i++) {
+      tabs[i].setAttribute('tabindex', i === idx ? '0' : '-1');
+    }
+  }
+
   function setActiveMode(mode) {
     if (!MODE_HINTS[mode]) mode = 'learn';
     document.body.setAttribute('data-active-mode', mode);
     document.querySelectorAll('.mode-nav-btn').forEach(b => {
       const on = b.dataset.mode === mode;
       b.setAttribute('aria-selected', on ? 'true' : 'false');
+      // Roving tabindex (finding 5): exactly one tab sits in the page tab order,
+      // so Tab enters the tablist once and arrows move within it — the movement
+      // the role="tab" markup has always promised assistive tech. Selecting a
+      // tab also focuses it (click, or Enter/Space on an arrow-focused tab), so
+      // anchoring the tab stop to the selection here agrees with the focus-led
+      // updates in the keydown handler rather than fighting them.
+      b.setAttribute('tabindex', on ? '0' : '-1');
     });
     const hint = document.getElementById('modeHint');
     if (hint) hint.textContent = MODE_HINTS[mode];
@@ -6814,6 +6884,25 @@ async function suggestNext() {
     // "not playing". (No-op on the very first call — the transport router
     // below has not defined this yet, which is why it is optional-called.)
     window.reportTransportState?.(false);
+    // Journal hides the whole transport (see .global-transport[data-modes]), which
+    // makes two still-live controls unreachable rather than merely useless. Both
+    // are released here, by clicking their own buttons so the existing handlers
+    // own the teardown (wake lock, timers, aria-pressed, status text).
+    //   - Stand mode: #gtStandModeBtn is its ONLY toggle. Leaving it on while the
+    //     bar is hidden would strand the user in a stripped-down view with no way
+    //     out. It is meaningless in Journal anyway — there is no chord grid here.
+    //   - Call & Response: a running cycle holds the microphone and keeps firing
+    //     timers against a resonance lick this mode cannot show.
+    if (mode === 'journal') {
+      try {
+        if (document.body.classList.contains('stand-mode')) {
+          document.getElementById('gtStandModeBtn')?.click();
+        }
+      } catch (e) {}
+      try {
+        if (_crEnabled) document.getElementById('gtCallResponseBtn')?.click();
+      } catch (e) {}
+    }
     // Refresh the drills dashboard if entering Journal mode.
     if (mode === 'journal' && typeof refreshDashboard === 'function') {
       try { refreshDashboard(); } catch (e) {}
@@ -6823,6 +6912,32 @@ async function suggestNext() {
   }
   document.querySelectorAll('.mode-nav-btn').forEach(b =>
     b.addEventListener('click', () => setActiveMode(b.dataset.mode)));
+  // Arrow-key traversal of the tablist. Delegated to the nav so it keeps working
+  // if the buttons are ever re-rendered.
+  const modeNavEl = document.querySelector('nav.mode-nav');
+  if (modeNavEl) {
+    modeNavEl.addEventListener('keydown', e => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const tabs = Array.prototype.slice.call(
+        modeNavEl.querySelectorAll('.mode-nav-btn'));
+      const cur = tabs.indexOf(document.activeElement);
+      if (cur < 0) return;
+      const next = rovingTabTarget(e.key, cur, tabs.length);
+      if (next === null) return;   // not a key we own — leave it alone
+      e.preventDefault();
+      // Move the tab stop with the focus BEFORE focusing, so Tab/Shift+Tab from
+      // the newly focused tab leave the tablist instead of jumping back to the
+      // still-selected one. aria-selected is deliberately untouched here.
+      setRovingTabStop(tabs, next);
+      // MANUAL activation: the arrow moves focus only; the tab is not selected
+      // until Enter/Space, which the native <button> already handles (the global
+      // Space/Escape transport handler bails on [role="tab"]). Automatic
+      // activation is the other half of the ARIA pattern, and is wrong here:
+      // setActiveMode stops all playback and re-renders, so arrowing past a tab
+      // to reach another would kill the user's audio on the way through.
+      tabs[next].focus();
+    });
+  }
   // Restore last active mode; default Learn on first load.
   let initialMode = 'learn';
   try { initialMode = localStorage.getItem('cp_active_mode_v73') || 'learn'; } catch (e) {}
