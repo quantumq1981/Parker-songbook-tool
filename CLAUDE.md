@@ -610,6 +610,86 @@ inversions and string sets, in all 12 keys.
   (e.g. voicing a 13 as 3-13-b7-9 rather than the 7th core), and drop-2&4. Noted for
   a future pass; the current core covers standard drop-2/drop-3 comping.
 
+### 19. Load-Performance Pass v7.13 (audit + five highest-impact fixes)
+
+Measured in headless Chromium against a gzipping static host at 1.6 Mbit/s / 70 ms RTT /
+4x CPU throttle; medians of three runs. Full write-up, including the UX review that
+accompanied it, in `docs/PERF_UX_AUDIT_2026-12-03.md`.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Total first-visit bytes | 393.1 KB | **252.2 KB** (-36%) |
+| Requests to `load` | 20 | **11** |
+| HTML document transfer | 120.6 KB | **31.7 KB** (-74%) |
+| `load` | 2039 ms | **1388 ms** (-32%) |
+| DOMContentLoaded | 1613 ms | **1378 ms** (-15%) |
+| `responseEnd` | 1312 ms | **~250 ms** |
+
+FCP was already fast (~364 ms) and is unchanged; the app paints its hero early but is not
+*usable* until the grid is drawn by script, so DCL and `load` are the meaningful numbers.
+
+1. **WebP backdrop** — `images/bg-parker.jpg` was 229.5 KB, **58% of all first-load bytes**,
+   and photographic JPEG does not gzip. `images/bg-parker.webp` is the same 1080x1920 frame
+   at q65 = 114.7 KB, exactly half. Declared as a **separate later `body::before` rule**
+   using `image-set()`, never folded into the existing shorthand: `image-set()` in the
+   multi-layer `background` would invalidate the whole declaration on an engine that cannot
+   parse it, taking the opaque-gradient fallback layer with it. As its own rule it is simply
+   discarded there and the JPEG rule still applies. The JPEG stays as that fallback.
+2. **`js/app.js`** — the single inline `<script>` was 389 KB, **78.8% of index.html**:
+   uncacheable apart from the markup, and DCL could not fire until the whole document had
+   arrived and all of it had executed. Moved verbatim, `defer`, listed **before** the feature
+   modules so the old relative order holds (the inline block ran ahead of them). index.html
+   516 KB -> 116 KB. Note this is **not** a byte win on a cold visit (31.2 + 91.1 KB gzipped
+   vs 120.1 KB, the two files no longer sharing a compression window) — it buys latency,
+   parallelism and cacheability.
+3. **Demand-loaded chord-voicings cluster** — ten of the eighteen modules (~84 KB) exist only
+   for the voicings modal, reachable through exactly one entry point
+   (`openChordVoicingsForSymbol`, two call sites in app.js, no other reference to any of those
+   globals). The global is replaced by a shim that loads them sequentially — preserving the
+   order `defer` guaranteed — then delegates; the cluster is warmed at idle after `load` so a
+   first tap is still instant. `window.loadScriptOnce()` was factored out of the existing CDN
+   loader so the new path reuses that single-flight injector instead of duplicating it.
+4. **`<link rel="preload" as="script">` for app.js** — extraction *alone* made DCL **worse**
+   (1613 -> 1835 ms): app.js sits at the bottom of `<body>`, so it was not discovered until
+   78 KB of inline CSS and the whole markup tree had been parsed. The preload starts the
+   transfer in the first round trip. `href` must match the tag's URL exactly, query string
+   included, or the file is fetched twice. This is what turns change 2 into a win.
+5. **Two-tier service worker** — `install` used to `cache.addAll()` 13 modules plus the
+   229 KB image, firing ~360 KB of parallel requests on first visit (the SW registers on
+   `load`), and `addAll()` is all-or-nothing. Now `CRITICAL_SHELL` (document, app.js,
+   manifest, icon) blocks install and `WARM_SHELL` is fetched **one at a time** after
+   activation with each failure swallowed. Shell cache `v16` -> `v17`.
+
+**Offline bug found and fixed while testing 5.** The shell registers paths without the
+cache-busting query (`./js/app.js`) while the page requests them (`js/app.js?v=7.13`), so
+`cache.match()` missed and **the app rendered nothing offline** (0 bars on an offline reload).
+The same mismatch was latent for every module in the old shell — all listed without `?v=`,
+all requested with it — but extracting the app logic into a versioned file turned a partial
+failure into a total one. Fixed with `{ ignoreSearch: true }` on read (safe because `CACHE`
+is itself bumped on every shell change) plus a `stripQuery()` normalisation on write so a
+versioned asset is not stored twice.
+
+**Two of the audit's expected findings did not hold** and were deliberately not "fixed":
+unused CSS is negligible (362 classes, ~12 unreferenced, most of those built dynamically from
+string concatenation, plus 8 unused `--space-*` tokens), and there are no duplicate or
+render-blocking third-party imports left — AlphaTab/JSZip/SVGuitar, `chords.json` and the
+SVGuitar fallback were all already demand-loaded.
+
+**Testing.** Four tests sliced application functions out of `index.html` by source marker.
+Rather than edit markers in four files, `tests/appSource.js` exposes `markup`, `app` and a
+concatenated `source`, so every existing lookup — markup, CSS or JS — resolves against exactly
+the text it did before; one line changed per test file. All 18 test files pass. Verified in a
+real browser: chord grid renders, the voicings modal demand-loads and draws 15 diagrams
+("BbΔ7 — 15 voicings") with the idle warm pass suppressed, and offline renders all 32 bars.
+
+**Known, pre-existing, unchanged:** `data/chords.json` and the SVGuitar fallback are
+deliberately out of the shell, so a first visit that goes offline *before* opening the modal
+gets the modal with no diagrams.
+
+**Next, not done:** split the 78 KB render-blocking inline stylesheet (wants a build step
+first); split the 67-tune progression data out of app.js so startup parses only dropdown
+titles; `immutable` cache headers for `/js/` and `/images/` (host config, a deployment call).
+
 ---
 
 ## Files Modified / Added
@@ -647,6 +727,10 @@ inversions and string sets, in all 12 keys.
 | `tests/voicingLibrary.test.js` | Unit tests — midi-reconstruction proof, corrupt-grip rejection, dedupe/limit (v7.11) |
 | `tests/chordSubstitutions.test.js` | Unit tests — tritone/dim/half-dim, m11⇄7sus4, relative, enharmonic roots (v7.11) |
 | `tests/chordVoicingsInit.test.js` | Unit tests — ii–V pair vs slash-bass disambiguation (v7.11) |
+| `js/app.js` | **New (v7.13)** — the application logic, extracted verbatim from the inline `<script>` that was 78.8% of index.html |
+| `images/bg-parker.webp` | **New (v7.13)** — 114.7 KB WebP backdrop, half the JPEG; the JPEG stays as the `image-set()` fallback |
+| `tests/appSource.js` | **New (v7.13)** — shared source loader (`markup` / `app` / `source`) for the four tests that slice functions out of the app by source marker |
+| `docs/PERF_UX_AUDIT_2026-12-03.md` | **New (v7.13)** — load-performance audit with before/after measurements, plus the ranked UX review |
 | `CLAUDE.md` | This file |
 
 ---
@@ -700,6 +784,30 @@ The global transport bar never reimplements audio pipelines. `routePlay()` / `ro
 ### v7.3 Duplicate-ID Fix — Renamed, Not Merged
 The two `<details>` panels sharing `id="practicePanel"` served different features (session tracker vs drills / suggestions). The fix renames the second to `id="practiceDrillsPanel"` rather than merging the panels, so both features stay intact and the two references in JS (`stopSession`'s refresh gate + the lazy-render `toggle` listener) point at the correct element.
 
+### v7.13 — where the app's JavaScript lives now
+`index.html` no longer contains the application logic; it is `js/app.js`, loaded with
+`defer` and listed **before** the feature modules so the old execution order holds. Two
+consequences for future edits: (a) a change to app behaviour goes in `js/app.js`, while CSS
+and markup stay in `index.html`; (b) **bump the `?v=` on the `<script defer src="js/app.js">`
+tag AND the matching `<link rel="preload">` together** — if they differ, the file is fetched
+twice. Tests that need the app's source text use `tests/appSource.js`, not `index.html`.
+
+### v7.13 — the lazy-loading boundary
+There are now two demand-loading mechanisms in `<head>`, sharing one single-flight injector:
+`window.loadCdnLib(name)` for the three SRI-pinned CDN libraries, and `window.loadScriptOnce(src)`
+for same-origin files. The chord-voicings cluster uses the latter behind a shim on
+`window.openChordVoicingsForSymbol`. **Adding a module to that cluster means adding it to
+`window.VOICING_MODULES` in index.html and to `WARM_SHELL` in the service worker — not a
+`<script defer>` tag.** The cluster stays valid only while `app.js` reaches it through that
+single entry point; a new direct reference to `ChordParser`, `ChordDataService` et al. from
+app.js would break it silently at startup.
+
+### v7.13 — service worker cache keys
+`cacheFirst()` reads with `{ ignoreSearch: true }` and writes through `stripQuery()`. The shell
+lists paths **without** `?v=`; the page requests them **with** it. Do not "fix" this by adding
+query strings to the shell lists — the cache name is bumped on every shell change, which is what
+makes collapsing the query safe.
+
 ---
 
 ## Current Song Count
@@ -735,6 +843,7 @@ The two `<details>` panels sharing `id="practicePanel"` served different feature
 | Scale access | 2026-09-23 | Scale Library available in Stand mode and one tap from Improvise; reusable fretboard SVG; Learn notation transport routing; shell cache `v14` |
 | Score ordering | 2026-09-23 | Stale notation/head downloads guarded; library scale controls mic in-scale feedback; shell cache `v15` |
 | Scale keys and views | 2026-09-23 | Library tonic selector transposes fretboard, card notes, audio, and mic target; note/interval/scale-step labels; shell cache `v16` |
+| **7.13** | **2026-12-03** | **Load-performance pass** — WebP backdrop (-114.8 KB), 389 KB inline script extracted to `js/app.js` + preloaded, chord-voicings cluster demand-loaded (-10 requests), two-tier service worker. First-visit bytes -36%, requests 20 -> 11, `load` -32%. Fixed an offline-breaking SW cache-key mismatch. Shell cache `v17` |
 
 ---
 
@@ -760,4 +869,4 @@ The two `<details>` panels sharing `id="practicePanel"` served different feature
 
 ---
 
-*Last updated: 2026-09-23 (Scale Library key and fretboard label views)*
+*Last updated: 2026-12-03 (v7.13 load-performance pass + UX audit — see `docs/PERF_UX_AUDIT_2026-12-03.md`)*

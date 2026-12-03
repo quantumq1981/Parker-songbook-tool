@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const html = require('./appSource').source;
 const start = html.indexOf('function transposeLibraryNotes(');
 const end = html.indexOf('/* ============================================================\n   LEAD SHEET RENDERER', start);
 assert(start >= 0 && end > start, 'scale library builder must exist');
